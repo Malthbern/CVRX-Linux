@@ -1,3 +1,4 @@
+import { decodeHtmlEntities } from './html.js';
 // =======
 // DETAILS CONSTRUCTOR MODULE
 // =======
@@ -87,14 +88,6 @@ export function applyAutoFitFont(element, { maxFontSize = 24, minFontSize = 12, 
 // ===========
 // HELPER FUNCTIONS
 // ===========
-
-// Helper function to decode HTML entities
-function decodeHtmlEntities(text) {
-    if (!text) return text;
-    const textarea = document.createElement('textarea');
-    textarea.innerHTML = text;
-    return textarea.value;
-}
 
 // Helper function to determine current entity type from the details window
 function getCurrentEntityType(entityId) {
@@ -224,6 +217,7 @@ function createDetailsSegment(options = {}) {
         iconType = 'material', // 'material' or 'image'
         iconHash,
         text,
+        suffix,
         clickable = false,
         onClick,
         tooltip
@@ -255,7 +249,8 @@ function createDetailsSegment(options = {}) {
     // Add text content
     if (text) {
         const textElement = document.createElement('span');
-        textElement.innerHTML = text;
+        textElement.textContent = decodeHtmlEntities(text);
+        if (suffix) textElement.append(' ', suffix);
         segment.appendChild(textElement);
     }
     
@@ -268,8 +263,7 @@ function createDetailsSegment(options = {}) {
 }
 
 // Create universal details header structure
-function createDetailsHeaderStructure(entityInfo, entityType, entityId) {
-    const detailsHeader = document.querySelector('.details-header');
+function createDetailsHeaderStructure(entityInfo, entityId, detailsHeader = document.querySelector('.details-header')) {
     
     // Clear existing content
     detailsHeader.innerHTML = '';
@@ -435,7 +429,7 @@ function addEntityTabs(entityType, entityInfo, entityId, currentActiveUser, load
     let firstTabId = null;
     
     switch (entityType) {
-        case DetailsType.User:
+        case DetailsType.User: {
             // Left side tabs for User Details
             const avatarsTab = createTabButton('avatars', 'emoji_people', 'Avatars', classPrefix);
             const propsTab = createTabButton('props', 'view_in_ar', 'Props', classPrefix);
@@ -446,11 +440,9 @@ function addEntityTabs(entityType, entityInfo, entityId, currentActiveUser, load
             tabsLeft.append(avatarsTab, propsTab, worldsTab, groupsTab);
 
             // Right side tabs for User Details
-            if (entityInfo.isFriend) {
-                const notesTab = createTabButton('notes', 'note', 'Notes', classPrefix);
-                tabs.push(notesTab);
-                tabsRight.append(notesTab);
-            }
+            const notesTab = createTabButton('notes', 'note', 'Notes', classPrefix);
+            tabs.push(notesTab);
+            tabsRight.append(notesTab);
 
             // Bio tab - default tab for user details
             const bioTab = createTabButton('bio', 'description', 'Bio', classPrefix, true);
@@ -465,10 +457,7 @@ function addEntityTabs(entityType, entityInfo, entityId, currentActiveUser, load
 
             tabPanes.push(avatarsPane, propsPane, worldsPane, groupsPane);
 
-            if (entityInfo.isFriend) {
-                const notesPane = createTabPane('notes', classPrefix, '<div class="notes-container"></div>');
-                tabPanes.push(notesPane);
-            }
+            tabPanes.push(createTabPane('notes', classPrefix, '<div class="notes-container"></div>'));
 
             // Bio tab pane
             const bioPane = createTabPane('bio', classPrefix, '<div class="bio-container"></div>', true);
@@ -476,6 +465,7 @@ function addEntityTabs(entityType, entityInfo, entityId, currentActiveUser, load
 
             firstTabId = 'bio';
             break;
+        }
             
         case DetailsType.Avatar: {
             // Left side tabs for Avatar Details - Description moved to left
@@ -860,15 +850,15 @@ function createUserDetailsHeader(entityInfo, ShowDetailsCallback, entityId, isMy
             }
         }
         
-        // Construct the text with instance ID in smaller, darker font
-        const instanceText = instanceId ? 
-            `${worldName} <span class="instance-id">${instanceId}</span>` : 
-            worldName;
-        
+        const idLabel = document.createElement('span');
+        idLabel.className = 'instance-id';
+        idLabel.textContent = instanceId;
+
         instanceSegment = createDetailsSegment({
             iconType: 'image',
             iconHash: entityInfo.instance.world?.imageHash,
-            text: instanceText,
+            text: worldName,
+            suffix: instanceId ? idLabel : null,
             clickable: entityInfo.instance.id ? true : false,
             onClick: entityInfo.instance.id ? () => ShowDetailsCallback(DetailsType.Instance, entityInfo.instance.id) : null,
             tooltip: entityInfo.instance.id ? 'Current Instance' : null
@@ -1050,7 +1040,6 @@ async function ShowDetails(entityType, entityId, dependencies) {
                 // Friend action button
                 const friendActionButton = createElement('button', {
                     className: 'user-details-action-button',
-                    innerHTML: `<span class="material-symbols-outlined">${entityInfo.isFriend ? 'person_remove' : 'person_add'}</span>${entityInfo.isFriend ? 'Remove Friend' : 'Send Friend Request'}`,
                     onClick: async () => {
                         if (entityInfo.isFriend) {
                             // Show confirmation dialog
@@ -1058,7 +1047,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
                             const confirmTitle = createElement('div', { className: 'prompt-title', textContent: 'Remove Friend' });
                             const confirmText = createElement('div', {
                                 className: 'prompt-text',
-                                textContent: `Are you sure you want to remove ${entityInfo.name} from your friends list?`,
+                                textContent: `Are you sure you want to remove ${decodeHtmlEntities(entityInfo.name)} from your friends list?`,
                             });
                             const confirmButtons = createElement('div', { className: 'prompt-buttons' });
 
@@ -1070,10 +1059,8 @@ async function ShowDetails(entityType, entityId, dependencies) {
                                         await windowAPI.unfriend(entityId);
                                         pushToast(`Removed ${entityInfo.name} from friends`, 'confirm');
                                         closePrompt(confirmPrompt);
-                                        // Remove the button since they are no longer friends
-                                        friendActionButton.remove();
                                     } catch (error) {
-                                        pushToast('Failed to remove friend', 'error');
+                                        pushToast('Could not confirm friend removal', 'error');
                                     }
                                 },
                             });
@@ -1090,12 +1077,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
                         } else {
                             try {
                                 await windowAPI.sendFriendRequest(entityId);
-                                pushToast(`Friend request sent to ${entityInfo.name}`, 'confirm');
-                                // Update button state to show request sent
-                                friendActionButton.innerHTML = `<span class="material-symbols-outlined">hourglass_empty</span>Request Sent`;
-
-                                friendActionButton.disabled = true;
-                                friendActionButton.classList.add('disabled');
+                                pushToast(entityInfo.isFriend ? `Added ${entityInfo.name} as a friend` : `Friend request sent to ${entityInfo.name}`, 'confirm');
                             } catch (error) {
                                 pushToast('Failed to send friend request', 'error');
                             }
@@ -1104,16 +1086,13 @@ async function ShowDetails(entityType, entityId, dependencies) {
                 });
 
                 // Add to Favourites button (only show for friends)
-                let categoriesButton = null;
-                if (entityInfo.isFriend) {
-                    categoriesButton = createElement('button', {
-                        className: 'user-details-action-button',
-                        innerHTML: '<span class="material-symbols-outlined">favorite</span>Add to Favourites',
-                        onClick: () => {
-                            showFavouritesModal('user', entityId, entityInfo.name, entityInfo.categories || [], createElement, refreshContentAfterFavoritesUpdate);
-                        },
-                    });
-                }
+                const categoriesButton = createElement('button', {
+                    className: 'user-details-action-button',
+                    innerHTML: '<span class="material-symbols-outlined">favorite</span>Add to Favourites',
+                    onClick: () => {
+                        showFavouritesModal('user', entityId, entityInfo.name, entityInfo.categories || [], createElement, refreshContentAfterFavoritesUpdate);
+                    },
+                });
 
                 // Join Instance buttons (only show if user is in a joinable instance)
                 let joinSplitButton = null;
@@ -1122,18 +1101,6 @@ async function ShowDetails(entityType, entityId, dependencies) {
                     joinSplitButton = createElement('div', {
                         className: 'user-details-split-button',
                     });
-
-                    // Check if ChilloutVR is running to determine button text
-                    // Default to false (show split buttons) if detection fails
-                    let isChilloutVRRunning = false;
-                    try {
-                        isChilloutVRRunning = await windowAPI.isChilloutVRRunning();
-                        log('ChilloutVR running status for user details:', isChilloutVRRunning);
-                    } catch (error) {
-                        log('Failed to check ChilloutVR status for user details:', error);
-                        // Explicitly set to false to ensure split buttons show
-                        isChilloutVRRunning = false;
-                    }
 
                     if (isChilloutVRRunning) {
                         // Show single "Join In-Game" button when CVR is running
@@ -1226,57 +1193,50 @@ async function ShowDetails(entityType, entityId, dependencies) {
                 }
 
                 // Friend Notification Toggle button (only show for friends)
-                let notificationButton = null;
-                if (entityInfo.isFriend) {
-                    // Check current notification status
-                    let isNotificationEnabled = false;
-                    windowAPI.isFriendNotificationEnabled(entityId).then(enabled => {
-                        isNotificationEnabled = enabled;
-                        updateNotificationButtonState();
-                    }).catch(error => {
-                        log('Failed to check friend notification status:', error);
-                    });
+                // Check current notification status
+                let isNotificationEnabled = false;
+                windowAPI.isFriendNotificationEnabled(entityId).then(enabled => {
+                    isNotificationEnabled = enabled;
+                    updateNotificationButtonState();
+                }).catch(error => {
+                    log('Failed to check friend notification status:', error);
+                });
 
-                    const updateNotificationButtonState = () => {
-                        const icon = isNotificationEnabled ? 'notifications' : 'notifications_off';
-                        const text = isNotificationEnabled ? 'Notifications On' : 'Notifications Off';
-                        notificationButton.innerHTML = `<span class="material-symbols-outlined">${icon}</span>${text}`;
-                        notificationButton.classList.toggle('notification-enabled', isNotificationEnabled);
-                    };
+                const updateNotificationButtonState = () => {
+                    const icon = isNotificationEnabled ? 'notifications' : 'notifications_off';
+                    const text = isNotificationEnabled ? 'Notifications On' : 'Notifications Off';
+                    notificationButton.innerHTML = `<span class="material-symbols-outlined">${icon}</span>${text}`;
+                    notificationButton.classList.toggle('notification-enabled', isNotificationEnabled);
+                };
 
-                    notificationButton = createElement('button', {
-                        className: 'user-details-action-button friend-notification-button',
-                        innerHTML: '<span class="material-symbols-outlined">notifications_off</span>Notifications Off',
-                        onClick: async () => {
-                            try {
-                                const newState = !isNotificationEnabled;
-                                await windowAPI.setFriendNotification(entityId, newState);
-                                isNotificationEnabled = newState;
-                                updateNotificationButtonState();
-                                const statusText = newState ? 'enabled' : 'disabled';
-                                pushToast(`Friend notifications ${statusText} for ${entityInfo.name}`, 'confirm');
-                            } catch (error) {
-                                log('Failed to toggle friend notification:', error);
-                                pushToast('Failed to update notification settings', 'error');
-                            }
-                        },
-                    });
-                }
+                const notificationButton = createElement('button', {
+                    className: 'user-details-action-button friend-notification-button',
+                    innerHTML: '<span class="material-symbols-outlined">notifications_off</span>Notifications Off',
+                    onClick: async () => {
+                        try {
+                            const newState = !isNotificationEnabled;
+                            await windowAPI.setFriendNotification(entityId, newState);
+                            isNotificationEnabled = newState;
+                            updateNotificationButtonState();
+                            const statusText = newState ? 'enabled' : 'disabled';
+                            pushToast(`Friend notifications ${statusText} for ${entityInfo.name}`, 'confirm');
+                        } catch (error) {
+                            log('Failed to toggle friend notification:', error);
+                            pushToast('Failed to update notification settings', 'error');
+                        }
+                    },
+                });
 
                 // Block/Unblock button
                 const blockButton = createElement('button', {
                     className: 'user-details-action-button',
-                    innerHTML: `<span class="material-symbols-outlined">${entityInfo.isBlocked ? 'block' : 'no_accounts'}</span>${entityInfo.isBlocked ? 'Unblock User' : 'Block User'}`,
                     onClick: async () => {
                         if (entityInfo.isBlocked) {
                             try {
                                 await windowAPI.unblockUser(entityId);
                                 pushToast(`Unblocked ${entityInfo.name}`, 'confirm');
-                                blockButton.innerHTML = `<span class="material-symbols-outlined">no_accounts</span>Block User`;
-
-                                entityInfo.isBlocked = false;
                             } catch (error) {
-                                pushToast('Failed to unblock user', 'error');
+                                pushToast('Could not confirm unblock. Reopen the profile to check.', 'error');
                             }
                         } else {
                             // Show confirmation dialog
@@ -1284,7 +1244,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
                             const confirmTitle = createElement('div', { className: 'prompt-title', textContent: 'Block User' });
                             const confirmText = createElement('div', {
                                 className: 'prompt-text',
-                                textContent: `Are you sure you want to block ${entityInfo.name}?`,
+                                textContent: `Are you sure you want to block ${decodeHtmlEntities(entityInfo.name)}?`,
                             });
                             const confirmButtons = createElement('div', { className: 'prompt-buttons' });
 
@@ -1295,12 +1255,9 @@ async function ShowDetails(entityType, entityId, dependencies) {
                                     try {
                                         await windowAPI.blockUser(entityId);
                                         pushToast(`Blocked ${entityInfo.name}`, 'confirm');
-                                        blockButton.innerHTML = `<span class="material-symbols-outlined">block</span>Unblock User`;
-
-                                        entityInfo.isBlocked = true;
                                         closePrompt(confirmPrompt);
                                     } catch (error) {
-                                        pushToast('Failed to block user', 'error');
+                                        pushToast('Could not confirm block. Reopen the profile to check.', 'error');
                                     }
                                 },
                             });
@@ -1318,20 +1275,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
                     },
                 });
 
-                // Set initial button state
-                if (entityInfo.isFriend) {
-                    friendActionButton.classList.add('is-friend');
-                }
-
-                // Add buttons to container
-                const buttonsToAdd = [friendActionButton, blockButton];
-                if (categoriesButton) {
-                    buttonsToAdd.splice(1, 0, categoriesButton); // Insert after friendActionButton
-                }
-                if (notificationButton) {
-                    const insertIndex = categoriesButton ? 2 : 1; // Insert after categoriesButton if it exists, otherwise after friendActionButton
-                    buttonsToAdd.splice(insertIndex, 0, notificationButton);
-                }
+                const buttonsToAdd = [friendActionButton, categoriesButton, notificationButton, blockButton];
                 if (joinSplitButton) {
                     buttonsToAdd.unshift(joinSplitButton); // Add join buttons at the beginning
                 }
@@ -1343,8 +1287,30 @@ async function ShowDetails(entityType, entityId, dependencies) {
                 // Add the button container to the header
                 headerElements.detailsHeader.appendChild(buttonContainer);
 
-                // Add tabs dynamically for other users
                 addEntityTabs(entityType, entityInfo, entityId, currentActiveUser, loadTabContentCallback);
+                const notes = detailsTabs.querySelector('[data-tab="notes"]');
+                const renderRelationship = flags => {
+                    Object.assign(entityInfo, flags);
+                    const { isFriend, isBlocked, requestSent } = entityInfo;
+                    friendActionButton.classList.toggle('is-friend', isFriend);
+                    friendActionButton.disabled = !!requestSent;
+                    friendActionButton.classList.toggle('disabled', !!requestSent);
+                    friendActionButton.innerHTML = requestSent
+                        ? '<span class="material-symbols-outlined">hourglass_empty</span>Request Sent'
+                        : isFriend
+                            ? '<span class="material-symbols-outlined">person_remove</span>Remove Friend'
+                            : '<span class="material-symbols-outlined">person_add</span>Send Friend Request';
+                    blockButton.innerHTML = isBlocked
+                        ? '<span class="material-symbols-outlined">block</span>Unblock User'
+                        : '<span class="material-symbols-outlined">no_accounts</span>Block User';
+                    for (const element of [categoriesButton, notificationButton, notes]) {
+                        element.style.display = isFriend ? '' : 'none';
+                    }
+                    if (!isFriend && notes.classList.contains('active')) detailsTabs.querySelector('[data-tab="bio"]').click();
+                };
+                headerElements.headerContent.dataset.profileId = entityInfo.id;
+                headerElements.headerContent.addEventListener('relationship-change', event => renderRelationship(event.detail));
+                renderRelationship({});
             } else {
                 // For "My Profile" view - no action buttons, only Categories tab
                 addMyProfileTabs(entityType, entityInfo, entityId, currentActiveUser, loadTabContentCallback);
@@ -1398,7 +1364,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
             detailsContent.style.display = 'none';
             
             // Create the universal header structure
-            const headerElements = createDetailsHeaderStructure(entityInfo, entityType, entityId);
+            const headerElements = createDetailsHeaderStructure(entityInfo, entityId);
             
             // Update the thumbnail for the avatar image
             headerElements.thumbnail.dataset.hash = entityInfo.imageHash;
@@ -1652,7 +1618,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
             detailsContent.style.display = 'none';
             
             // Create the universal header structure
-            const headerElements = createDetailsHeaderStructure(entityInfo, entityType, entityId);
+            const headerElements = createDetailsHeaderStructure(entityInfo, entityId);
             
             // Update the thumbnail for the prop image
             headerElements.thumbnail.dataset.hash = entityInfo.imageHash;
@@ -1847,7 +1813,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
             detailsContent.style.display = 'none';
             
             // Create the universal header structure
-            const headerElements = createDetailsHeaderStructure(entityInfo, entityType, entityId);
+            const headerElements = createDetailsHeaderStructure(entityInfo, entityId);
             
             // Update the thumbnail for the world image
             headerElements.thumbnail.dataset.hash = entityInfo.imageHash;
@@ -2026,7 +1992,7 @@ async function ShowDetails(entityType, entityId, dependencies) {
             detailsContent.style.display = 'none';
             
             // Create the universal header structure
-            const headerElements = createDetailsHeaderStructure(entityInfo, entityType, entityId);
+            const headerElements = createDetailsHeaderStructure(entityInfo, entityId);
             
             // Clean the entity name by removing the instance ID portion
             let cleanName = entityInfo.name || 'Unknown Instance';
@@ -2133,13 +2099,15 @@ async function ShowDetails(entityType, entityId, dependencies) {
             if (isGroupInstance && entityInfo.group) {
                 const groupId = entityInfo.group.id || null;
                 const groupName = entityInfo.group.name || 'Unknown Group';
-                const verifiedBadge = entityInfo.group.isVerified
-                    ? ' <span class="material-symbols-outlined details-segment-verified-badge" data-tooltip="Verified Group">verified</span>'
-                    : '';
+                const verifiedBadge = document.createElement('span');
+                verifiedBadge.className = 'material-symbols-outlined details-segment-verified-badge';
+                verifiedBadge.dataset.tooltip = 'Verified Group';
+                verifiedBadge.textContent = 'verified';
                 groupSegment = createDetailsSegment({
                     iconType: 'image',
                     iconHash: entityInfo.group.imageHash,
-                    text: `${groupName}${verifiedBadge}`,
+                    text: groupName,
+                    suffix: entityInfo.group.isVerified ? verifiedBadge : null,
                     clickable: !!groupId,
                     onClick: groupId ? () => showGroupDetails(groupId) : null,
                     tooltip: groupId ? 'View Group' : null,
@@ -2363,7 +2331,6 @@ async function ShowDetails(entityType, entityId, dependencies) {
 
 export {
     DetailsType,
-    decodeHtmlEntities,
     getCurrentEntityType,
     getEntityClassPrefix,
     updateDetailsWindowClasses,
@@ -2378,4 +2345,4 @@ export {
     addMyProfileTabs,
     createUserDetailsHeader,
     ShowDetails
-}; 
+};

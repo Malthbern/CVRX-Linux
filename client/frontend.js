@@ -1,9 +1,10 @@
+import { apiTextHtml, decodeHtmlEntities, escapeHtml } from './astrolib/html.js';
 ﻿// =======
 // MODULES
 // =======
 
 import { pushToast } from './astrolib/toasty_notifications.js';
-import { applyTooltips } from './astrolib/tooltip.js';
+import { applyTooltips, setRichTooltip } from './astrolib/tooltip.js';
 import { parseMarkdown } from './astrolib/github_markdown_parser.js';
 import { 
     generateInstanceJoinLink,
@@ -11,7 +12,6 @@ import {
 } from './astrolib/deeplinks.js';
 import {
     DetailsType,
-    decodeHtmlEntities,
     getCurrentEntityType,
     getEntityClassPrefix,
     updateDetailsWindowClasses,
@@ -49,7 +49,6 @@ import {
     applyAvatarFilter,
     loadWorldCategories,
     handleWorldsRefresh,
-    handleWorldsByCategoryRefresh,
     initializeWorldsPage,
     setupWorldsTextFilter,
     applyWorldFilter,
@@ -58,6 +57,7 @@ import {
     initializePropsPage,
     setupPropsTextFilter,
     applyPropFilter,
+    handleUserContentFailed,
     refreshContentAfterFavoritesUpdate,
     resetUserContentCache
 } from './astrolib/user_content.js';
@@ -384,7 +384,7 @@ function promptUpdate(updateInfo) {
     
     // Version announcement
     const versionAnnouncement = createElement('p', {
-        innerHTML: `A new version (<strong>${updateInfo.tagName}</strong>) of CVRX is available!`
+        innerHTML: `A new version (<strong>${escapeHtml(updateInfo.tagName)}</strong>) of CVRX is available!`
     });
     
     // Changelog header
@@ -719,8 +719,8 @@ window.API.onLoginPage((_event, availableCredentials) => {
         const credentialNode = createElement('div', {
             className: 'login-credential-node',
             innerHTML:
-                `<img src="img/ui/placeholder.png" data-hash="${availableCredential.imageHash}"/>
-                <span class="login-credential-node--name">${availableCredential.Username}</span>`,
+                `<img src="img/ui/placeholder.png" data-hash="${escapeHtml(availableCredential.imageHash)}"/>
+                <span class="login-credential-node--name">${apiTextHtml(availableCredential.Username)}</span>`,
             onClick: async () => {
                 // Reveal the loading screen and hide the login page
                 document.querySelector('.login-shade').style.display = 'none';
@@ -852,7 +852,7 @@ window.API.onImageLoaded((_event, imageData) => {
     const imageUrl = `cvr-image://${imageHash}`;
 
     // Update all elements with matching data-hash
-    document.querySelectorAll(`[data-hash="${imageHash}"]`).forEach(element => {
+    document.querySelectorAll(`[data-hash="${CSS.escape(imageHash)}"]`).forEach(element => {
         if (element.classList.contains('profile-navbar-button')) {
             element.style.backgroundImage = `url('${imageUrl}')`;
         } else if (element.tagName === 'IMG') {
@@ -927,7 +927,7 @@ async function loadTabContent(tab, entityId) {
             let tagsHtml = '';
             if (tags.length > 0) {
                 const tagElements = tags.map(tag => 
-                    `<span class="content-tag">${tag}</span>`
+                    `<span class="content-tag">${apiTextHtml(tag)}</span>`
                 ).join('');
                 tagsHtml = `
                     <div class="tags-section">
@@ -941,7 +941,7 @@ async function loadTabContent(tab, entityId) {
             descriptionContainer.innerHTML = `
                 <div class="description-content">
                     ${description ? 
-                        `<div class="description-text">${description}</div>` :
+                        `<div class="description-text">${apiTextHtml(description)}</div>` :
                         `<div class="description-placeholder">No description available</div>`
                     }
                     ${tagsHtml}
@@ -982,7 +982,7 @@ async function loadTabContent(tab, entityId) {
                     bioContainer.innerHTML = `
                         <div class="bio-content">
                             ${bioContent ?
-                                `<p class="bio-text">${bioContent}</p>` :
+                                `<p class="bio-text">${apiTextHtml(bioContent)}</p>` :
                                 `<p class="bio-placeholder">No bio added</p>`
                             }
                         </div>
@@ -997,7 +997,7 @@ async function loadTabContent(tab, entityId) {
                         const editForm = createElement('div', {
                             className: 'bio-edit-form',
                             innerHTML: `
-                                <textarea class="bio-textarea" maxlength="512" placeholder="Tell others about yourself...">${bioContent}</textarea>
+                                <textarea class="bio-textarea" maxlength="512" placeholder="Tell others about yourself...">${apiTextHtml(bioContent)}</textarea>
                                 <div class="bio-edit-buttons">
                                     <button class="save-bio-button">
                                         <span class="material-symbols-outlined">save</span>
@@ -1045,7 +1045,7 @@ async function loadTabContent(tab, entityId) {
                     bioContainer.innerHTML = `
                         <div class="bio-content">
                             ${bioContent ?
-                                `<p class="bio-text">${bioContent}</p>` :
+                                `<p class="bio-text">${apiTextHtml(bioContent)}</p>` :
                                 `<p class="bio-placeholder">This user hasn't written a bio yet.</p>`
                             }
                         </div>
@@ -1076,7 +1076,7 @@ async function loadTabContent(tab, entityId) {
             notesContainer.innerHTML = `
                 <div class="notes-content">
                     ${noteContent ? 
-                        `<p class="note-text">${noteContent}</p>` :
+                        `<p class="note-text">${apiTextHtml(noteContent)}</p>` :
                         `<p class="note-placeholder">No note added</p>`
                     }
                 </div>
@@ -1093,7 +1093,7 @@ async function loadTabContent(tab, entityId) {
                 const editForm = createElement('div', {
                     className: 'note-edit-form',
                     innerHTML: `
-                        <textarea class="note-textarea" placeholder="Enter your note here...">${noteContent}</textarea>
+                        <textarea class="note-textarea" placeholder="Enter your note here...">${apiTextHtml(noteContent)}</textarea>
                         <div class="note-edit-buttons">
                             <button class="save-note-button">
                                 <span class="material-symbols-outlined">save</span>
@@ -1270,7 +1270,7 @@ async function loadTabContent(tab, entityId) {
                     // Add player count if available
                     const playerCount = item.playerCount ?
                         `<div class="player-count-indicator">
-                            <span class="material-symbols-outlined">group</span>${item.playerCount}
+                            <span class="material-symbols-outlined">group</span>${escapeHtml(item.playerCount)}
                         </div>` : '';
                     additionalInfo = `
                         ${playerCount}
@@ -1287,20 +1287,20 @@ async function loadTabContent(tab, entityId) {
                     
                     // Add player count
                     const playerCount = `<div class="player-count-indicator">
-                        <span class="material-symbols-outlined">group</span>${item.currentPlayerCount || 0}/${item.maxPlayer || '?'}
+                        <span class="material-symbols-outlined">group</span>${escapeHtml(item.currentPlayerCount || 0)}/${escapeHtml(item.maxPlayer || '?')}
                     </div>`;
                     
                     // Add region indicator
                     const regionIndicator = item.region ? 
                         `<div class="region-indicator">
-                            <div class="region-${item.region}"></div>${item.region.toUpperCase()}
+                            <div class="region-${escapeHtml(item.region)}"></div>${escapeHtml(item.region.toUpperCase())}
                         </div>` : '';
                     
                     additionalInfo = `
                         ${playerCount}
                         ${regionIndicator}
                         <div class="card-detail">
-                            <span class="material-symbols-outlined">${privacyIcon}</span>${privacyLabel}
+                            <span class="material-symbols-outlined">${privacyIcon}</span>${apiTextHtml(privacyLabel)}
                         </div>`;
                     break;
                 }
@@ -1308,7 +1308,7 @@ async function loadTabContent(tab, entityId) {
                     icon = 'group';
                     additionalInfo = `
                         <div class="card-detail">
-                            <span class="material-symbols-outlined">${icon}</span>${item.memberCount || 0} members
+                            <span class="material-symbols-outlined">${icon}</span>${escapeHtml(item.memberCount || 0)} members
                         </div>`;
                     break;
                 case 'users': {
@@ -1321,19 +1321,13 @@ async function loadTabContent(tab, entityId) {
                         case 'Trial':     roleLabel = 'Trial';     roleIcon = 'school'; break;
                     }
                     icon = roleIcon;
-                    // Add friend indicator if applicable
-                    const friendIndicator = item.isFriend ?
-                        `<div class="friend-indicator">
-                            <span class="material-symbols-outlined">group</span>Friend
-                        </div>` : '';
-                    // Add blocked indicator if applicable
-                    const blockedIndicator = item.isBlocked ?
-                        `<div class="blocked-indicator">
-                            <span class="material-symbols-outlined">block</span>Blocked
-                        </div>` : '';
                     additionalInfo = `
-                        ${friendIndicator}
-                        ${blockedIndicator}
+                        <div class="friend-indicator" ${item.isFriend ? '' : 'hidden'}>
+                            <span class="material-symbols-outlined">group</span>Friend
+                        </div>
+                        <div class="blocked-indicator" ${item.isBlocked ? '' : 'hidden'}>
+                            <span class="material-symbols-outlined">block</span>Blocked
+                        </div>
                         <div class="card-detail">
                             <span class="material-symbols-outlined">${icon}</span>${roleLabel}
                         </div>`;
@@ -1355,7 +1349,7 @@ async function loadTabContent(tab, entityId) {
                         const memberImgSrc = getCachedImage(member.imageHash);
                         const memberClasses = member.isFriend ? 'instance-user-icon friend' : 'instance-user-icon';
                         const blockedClass = member.isBlocked ? ' blocked' : '';
-                        userIconsHtml += `<img src="${memberImgSrc}" class="${memberClasses}${blockedClass}" data-hash="${member.imageHash}" data-tooltip="${member.name}" />`;
+                        userIconsHtml += `<img src="${escapeHtml(memberImgSrc)}" class="${memberClasses}${blockedClass}" data-hash="${escapeHtml(member.imageHash)}" data-member-id="${escapeHtml(member.id)}" data-tooltip="${apiTextHtml(member.name)}" />`;
                     });
                     
                     if (remainingCount > 0) {
@@ -1368,14 +1362,14 @@ async function loadTabContent(tab, entityId) {
                     className: 'card-node instance-card-node',
                     innerHTML: `
                         <div class="thumbnail-container instance-thumbnail">
-                            <img src="img/ui/placeholder.png" data-hash="${item.world?.imageHash}" class="hidden"/>
+                            <img src="img/ui/placeholder.png" data-hash="${escapeHtml(item.world?.imageHash)}" class="hidden"/>
                             <div class="instance-overlay">
                                 ${userIconsHtml}
                             </div>
                         </div>
                         <div class="card-content">
-                            <p class="card-name">${item.name || 'Unknown Instance'}</p>
-                            <p class="card-description">${item.world?.name || ''}</p>
+                            <p class="card-name">${apiTextHtml(item.name || 'Unknown Instance')}</p>
+                            <p class="card-description">${apiTextHtml(item.world?.name || '')}</p>
                             ${additionalInfo}
                         </div>
                     `,
@@ -1396,11 +1390,11 @@ async function loadTabContent(tab, entityId) {
                     className: 'card-node',
                     innerHTML: `
                         <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${item.imageHash}" class="hidden"/>
+                            <img src="img/ui/placeholder.png" data-hash="${escapeHtml(item.imageHash)}" class="hidden"/>
                         </div>
                         <div class="card-content">
-                            <p class="card-name">${item.name}</p>
-                            <p class="card-description">${item.description || ''}</p>
+                            <p class="card-name">${apiTextHtml(item.name)}</p>
+                            <p class="card-description">${apiTextHtml(item.description || '')}</p>
                             ${additionalInfo}
                         </div>
                     `,
@@ -1425,6 +1419,7 @@ async function loadTabContent(tab, entityId) {
                     },
                 });
 
+                if (tab === 'users') itemNode.dataset.memberId = item.id;
                 // Set placeholder background image
                 const thumbnailContainer = itemNode.querySelector('.thumbnail-container');
                 setImageSource(thumbnailContainer, item.imageHash, true);
@@ -1437,6 +1432,26 @@ async function loadTabContent(tab, entityId) {
         log(`Error loading ${tab}:`, error);
     }
 }
+
+// Patch the current profile and member badges without reloading tabs or editors.
+window.API.onRelationshipsChanged((_event, changes) => {
+    const byId = new Map(changes.map(change => [change.id, change]));
+    const profile = document.querySelector('[data-profile-id]');
+    const flags = byId.get(profile?.dataset.profileId);
+    if (flags) profile.dispatchEvent(new CustomEvent('relationship-change', { detail: flags }));
+
+    document.querySelectorAll('[data-member-id]').forEach(element => {
+        const change = byId.get(element.dataset.memberId);
+        if (!change) return;
+        if (element.matches('.instance-user-icon')) {
+            element.classList.toggle('friend', change.isFriend);
+            element.classList.toggle('blocked', change.isBlocked);
+        } else {
+            element.querySelector('.friend-indicator').hidden = !change.isFriend;
+            element.querySelector('.blocked-indicator').hidden = !change.isBlocked;
+        }
+    });
+});
 
 window.API.onFriendsRefresh((_event, friends, isRefresh) => {
     handleFriendsRefresh(friends, isRefresh);
@@ -1590,13 +1605,13 @@ searchBar.addEventListener('keypress', async (event) => {
                     if (result.featuredBadge && result.featuredBadge.name && result.featuredBadge.name !== 'No badge featured') {
                         badgeInfo = `<div class="badge-indicator">
                             <span class="material-symbols-outlined">workspace_premium</span>
-                            ${result.featuredBadge.name}
+                            ${apiTextHtml(result.featuredBadge.name)}
                         </div>`;
                     }
 
                     // Display rank if available
                     rankInfo = result.rank ?
-                        `<p class="creator-info"><span class="material-symbols-outlined">military_tech</span>Rank: ${result.rank}</p>` : '';
+                        `<p class="creator-info"><span class="material-symbols-outlined">military_tech</span>Rank: ${apiTextHtml(result.rank)}</p>` : '';
 
                     additionalInfo = `
                         ${rankInfo}
@@ -1609,7 +1624,7 @@ searchBar.addEventListener('keypress', async (event) => {
                     // For worlds, we could have tags, player counts or other metadata
                     if (result.tags && result.tags.length > 0) {
                         const tagElements = result.tags.slice(0, 3).map(tag =>
-                            `<span class="world-tag">${tag}</span>`,
+                            `<span class="world-tag">${apiTextHtml(tag)}</span>`,
                         ).join('');
 
                         tagsList = `<div class="world-tags">${tagElements}</div>`;
@@ -1617,7 +1632,7 @@ searchBar.addEventListener('keypress', async (event) => {
 
                     // Show creator info if available
                     creatorInfo = result.author ?
-                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${result.author.name}</p>` : '';
+                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(result.author.name)}</p>` : '';
 
                     additionalInfo = `
                         ${creatorInfo}
@@ -1630,7 +1645,7 @@ searchBar.addEventListener('keypress', async (event) => {
                 case 'avatar':
                     // Show creator info if available
                     creatorInfo = result.author ?
-                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${result.author.name}</p>` : '';
+                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(result.author.name)}</p>` : '';
 
                     additionalInfo = `
                         ${creatorInfo}
@@ -1642,7 +1657,7 @@ searchBar.addEventListener('keypress', async (event) => {
                 case 'prop':
                     // Show creator info if available
                     creatorInfo = result.author ?
-                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${result.author.name}</p>` : '';
+                        `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(result.author.name)}</p>` : '';
 
                     additionalInfo = `
                         ${creatorInfo}
@@ -1657,11 +1672,11 @@ searchBar.addEventListener('keypress', async (event) => {
                 innerHTML: `
                     ${badgeInfo}
                     <div class="thumbnail-container">
-                        <img src="img/ui/placeholder.png" data-hash="${result.imageHash}" class="hidden"/>
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(result.imageHash)}" class="hidden"/>
                     </div>
                     <div class="search-result-content">
-                        <p class="search-result-name">${result.name}</p>
-                        <p class="search-result-type">${result.type}</p>
+                        <p class="search-result-name">${apiTextHtml(result.name)}</p>
+                        <p class="search-result-type">${apiTextHtml(result.type)}</p>
                         ${additionalInfo}
                     </div>
                 `,
@@ -1717,13 +1732,13 @@ searchBar.addEventListener('keypress', async (event) => {
                     className: 'search-output--node',
                     innerHTML: `
                         <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${group.imageHash || ''}" class="hidden"/>
+                            <img src="img/ui/placeholder.png" data-hash="${escapeHtml(group.imageHash || '')}" class="hidden"/>
                         </div>
                         <div class="search-result-content">
-                            <p class="search-result-name">${group.name}</p>
+                            <p class="search-result-name">${apiTextHtml(group.name)}</p>
                             <p class="search-result-type">group</p>
                             <div class="search-result-detail">
-                                <span class="material-symbols-outlined">group</span>${group.memberCount || 0} members
+                                <span class="material-symbols-outlined">group</span>${escapeHtml(group.memberCount || 0)} members
                             </div>
                             <div class="search-result-detail search-role-detail">
                                 <span class="material-symbols-outlined">${isOwned ? 'shield' : 'login'}</span>${isOwned ? 'Owner' : 'Joined'}
@@ -1755,7 +1770,7 @@ searchBar.addEventListener('keypress', async (event) => {
                     if (role) {
                         const roleDetail = node.querySelector('.search-role-detail');
                         if (roleDetail) {
-                            roleDetail.innerHTML = `<span class="material-symbols-outlined">${getRoleIcon(role)}</span>${role}`;
+                            roleDetail.innerHTML = `<span class="material-symbols-outlined">${getRoleIcon(role)}</span>${apiTextHtml(role)}`;
                         }
                     }
                 } catch (_err) {
@@ -1877,7 +1892,7 @@ async function handleRandomDiscovery() {
         // Process random avatars (convert to search result format)
         for (const avatar of randomAvatars) {
             const creatorInfo = avatar.author ? 
-                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${avatar.author.name}</p>` : '';
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(avatar.author.name)}</p>` : '';
 
             const additionalInfo = `
                 ${creatorInfo}
@@ -1889,10 +1904,10 @@ async function handleRandomDiscovery() {
                 className: 'search-output--node',
                 innerHTML: `
                     <div class="thumbnail-container">
-                        <img src="img/ui/placeholder.png" data-hash="${avatar.imageHash}" class="hidden"/>
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(avatar.imageHash)}" class="hidden"/>
                     </div>
                     <div class="search-result-content">
-                        <p class="search-result-name">${avatar.name}</p>
+                        <p class="search-result-name">${apiTextHtml(avatar.name)}</p>
                         <p class="search-result-type">avatar</p>
                         ${additionalInfo}
                     </div>
@@ -1916,13 +1931,13 @@ async function handleRandomDiscovery() {
             let tagsList = '';
             if (world.tags && world.tags.length > 0) {
                 const tagElements = world.tags.slice(0, 3).map(tag =>
-                    `<span class="world-tag">${tag}</span>`
+                    `<span class="world-tag">${apiTextHtml(tag)}</span>`
                 ).join('');
                 tagsList = `<div class="world-tags">${tagElements}</div>`;
             }
 
             const creatorInfo = world.author ? 
-                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${world.author.name}</p>` : '';
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(world.author.name)}</p>` : '';
 
             const additionalInfo = `
                 ${creatorInfo}
@@ -1935,10 +1950,10 @@ async function handleRandomDiscovery() {
                 className: 'search-output--node',
                 innerHTML: `
                     <div class="thumbnail-container">
-                        <img src="img/ui/placeholder.png" data-hash="${world.imageHash}" class="hidden"/>
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(world.imageHash)}" class="hidden"/>
                     </div>
                     <div class="search-result-content">
-                        <p class="search-result-name">${world.name}</p>
+                        <p class="search-result-name">${apiTextHtml(world.name)}</p>
                         <p class="search-result-type">world</p>
                         ${additionalInfo}
                     </div>
@@ -1959,7 +1974,7 @@ async function handleRandomDiscovery() {
         // Process random props (convert to search result format)
         for (const prop of randomProps) {
             const creatorInfo = prop.author ? 
-                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${prop.author.name}</p>` : '';
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(prop.author.name)}</p>` : '';
 
             const additionalInfo = `
                 ${creatorInfo}
@@ -1971,10 +1986,10 @@ async function handleRandomDiscovery() {
                 className: 'search-output--node',
                 innerHTML: `
                     <div class="thumbnail-container">
-                        <img src="img/ui/placeholder.png" data-hash="${prop.imageHash}" class="hidden"/>
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(prop.imageHash)}" class="hidden"/>
                     </div>
                     <div class="search-result-content">
-                        <p class="search-result-name">${prop.name}</p>
+                        <p class="search-result-name">${apiTextHtml(prop.name)}</p>
                         <p class="search-result-type">prop</p>
                         ${additionalInfo}
                     </div>
@@ -2138,8 +2153,25 @@ function applyFriendActivityFilter() {
     });
 }
 
-// Janky Active Instances
+// Active Instances
 // -----------------------------
+function parseActiveInstanceName(name, worldName) {
+    const label = decodeHtmlEntities(name).trim();
+    const world = decodeHtmlEntities(worldName).trim();
+    if (!label || label === world) {
+        return { title: world || 'Unknown World', id: '' };
+    }
+
+    // A known world boundary also handles custom IDs without a (#...) wrapper.
+    if (world && label.startsWith(world) && /\s/.test(label[world.length])) {
+        return { title: world, id: label.slice(world.length).trim() };
+    }
+
+    // Without a matching world, only split an identifiable trailing ID.
+    const match = label.match(/^(.+)\s+(\(#[^()]+\))$/);
+    return match ? { title: match[1].trimEnd(), id: match[2] } : { title: label, id: '' };
+}
+
 window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
     // Store active instances globally for use in world details
     activeInstances = activeInstancesData;
@@ -2191,12 +2223,13 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
                 src: userIconSource,
                 onClick: () => ShowDetailsWrapper(DetailsType.User, member.id),
             });
+            userIcon.dataset.playerId = member.id;
             userIcon.dataset.hash = member.imageHash;
-            userIcon.dataset.tooltip = member.name;
+            userIcon.dataset.tooltip = decodeHtmlEntities(member.name);
 
             if (member.isBlocked) {
                 userIcon.classList.add('active-instance-node--blocked');
-                userIcon.dataset.tooltip = `<span class="tooltip-blocked">${userIcon.dataset.tooltip} <small>(Blocked)</small></span>`;
+                setRichTooltip(userIcon, `<span class="tooltip-blocked">${escapeHtml(userIcon.dataset.tooltip)} <small>(Blocked)</small></span>`);
                 elementsOfBlocked.push(userIcon);
                 continue;
             }
@@ -2204,7 +2237,7 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
             // Check if this member is the current logged-in user
             if (currentActiveUser && member.id === currentActiveUser.id) {
                 userIcon.classList.add('icon-is-you');
-                userIcon.dataset.tooltip = `${member.name} <small style="color: rgba(255,255,255,0.6); font-size: 0.85em;">(You)</small>`;
+                setRichTooltip(userIcon, `${apiTextHtml(member.name)} <small style="color: rgba(255,255,255,0.6); font-size: 0.85em;">(You)</small>`);
                 elementsOfCurrentUser.push(userIcon);
                 continue;
             }
@@ -2218,8 +2251,7 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
             elementsOfMembers.push(userIcon);
         }
 
-        let instanceName = result.name.substring(0, result.name.length - 10);
-        let instanceID = result.name.slice(-9);
+        const { title, id } = parseActiveInstanceName(result.name, result.world?.name);
 
         // Map instance privacy to proper display names and icons
         let privacyIcon = 'group';
@@ -2264,8 +2296,6 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
                 privacyTooltip = 'Friends Instance';
         }
 
-        instanceName = `<span class="instance-privacy-type material-symbols-outlined" data-tooltip="${privacyTooltip}">${privacyIcon}</span>&nbsp;${instanceName}`;
-
         // Depending on whether it's a refresh or not the image might be already loaded
         const worldImageSource = getCachedImage(result?.world?.imageHash);
 
@@ -2279,16 +2309,22 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
         let activeWorldNode = createElement('div', {
             className: 'active-instance-node',
             innerHTML:
-                `<img class="active-instance-node--icon" src="${worldImageSource}" data-hash="${result.world.imageHash}"/>
-                <p class="active-instance-node--name">${instanceName}</p>
-                <div class="active-instance-node--id"><div class="region-${result.region}"></div>${instanceID}</div>
-                <p class="active-instance-node--users" data-tooltip="Users In Instance"><span class="material-symbols-outlined">person</span>${result.currentPlayerCount}</p>
+                `<img class="active-instance-node--icon" src="${escapeHtml(worldImageSource)}" data-hash="${escapeHtml(result.world.imageHash)}"/>
+                <div class="active-instance-node--heading">
+                    <span class="active-instance-node--name"><span class="instance-privacy-type material-symbols-outlined" data-tooltip="${privacyTooltip}">${privacyIcon}</span>&nbsp;</span>
+                    <span class="active-instance-node--id"></span>
+                </div>
+                <p class="active-instance-node--users" data-tooltip="Users In Instance"><span class="material-symbols-outlined">person</span>${escapeHtml(result.currentPlayerCount)}</p>
                 <p class="active-instance-node--friends" data-tooltip="Friends In Instance">${friendDisplay}</p>`,
         });
         activeWorldNode.append(activeWorldUserIconWrapper);
 
-        // Add click handlers for instance name and thumbnail
         const instanceNameElement = activeWorldNode.querySelector('.active-instance-node--name');
+        instanceNameElement.append(title);
+        const flag = createElement('span', { className: `region-${result.region}` });
+        activeWorldNode.querySelector('.active-instance-node--id').append(flag, id);
+
+        // Add click handlers for instance name and thumbnail
         const instanceIconElement = activeWorldNode.querySelector('.active-instance-node--icon');
         
         instanceNameElement.style.cursor = 'pointer';
@@ -2301,7 +2337,9 @@ window.API.onActiveInstancesUpdate((_event, activeInstancesData) => {
     }
 
     // Replace previous search results with the new ones
+    const scrollTop = homeActivity.scrollTop;
     homeActivity.replaceChildren(...elementsOfResults);
+    homeActivity.scrollTop = scrollTop;
     applyTooltips();
 });
 
@@ -2315,24 +2353,24 @@ window.API.onUserStats((_event, userStats) => {
         // Create detailed tooltip with breakdown
         const tooltip = `
             <div class="user-stats-tooltip">
-                <div class="user-stats-total">Total Online: ${userStats.usersOnline.overall}</div>
+                <div class="user-stats-total">Total Online: ${escapeHtml(userStats.usersOnline.overall)}</div>
                 <div class="user-stats-breakdown">
                     <div class="user-stats-item">
                         <span class="material-symbols-outlined">public</span>
-                        Public: ${userStats.usersOnline.public}
+                        Public: ${escapeHtml(userStats.usersOnline.public)}
                     </div>
                     <div class="user-stats-item">
                         <span class="material-symbols-outlined">group</span>
-                        Private: ${userStats.usersOnline.other}
+                        Private: ${escapeHtml(userStats.usersOnline.other)}
                     </div>
                     <div class="user-stats-item">
                         <span class="material-symbols-outlined">visibility_off</span>
-                        Offline Instance: ${userStats.usersOnline.notConnected}
+                        Offline Instance: ${escapeHtml(userStats.usersOnline.notConnected)}
                     </div>
                 </div>
             </div>
         `;
-        userCountElement.dataset.tooltip = tooltip;
+        setRichTooltip(userCountElement, tooltip);
         
         // Reapply tooltips to update the new tooltip
         applyTooltips();
@@ -2411,10 +2449,10 @@ function finalizeInviteSection(sectionKey) {
     section.querySelector('.notification-section-count').textContent = `(${count})`;
 }
 
-// Janky invite listener
+let inviteRefreshId = 0;
 window.API.onInvites(async (_event, invites) => {
+    const refreshId = ++inviteRefreshId;
     log('Invites Received!');
-    log(invites);
 
     // Re-render only this section's contents; other sections stay put.
     clearInviteSection('invites');
@@ -2427,6 +2465,18 @@ window.API.onInvites(async (_event, invites) => {
     
     if (filteredInvites.length < invites.length) {
         log(`Filtered out ${invites.length - filteredInvites.length} dismissed invites`);
+    }
+
+    // All invites in this refresh share the same join controls.
+    let isChilloutVRRunning = false;
+    if (filteredInvites.length) {
+        try {
+            isChilloutVRRunning = await window.API.isChilloutVRRunning();
+        } catch (error) {
+            log('Failed to check ChilloutVR status for invite notification:', error);
+        }
+        // A newer invite list may have arrived during the process check.
+        if (refreshId !== inviteRefreshId) return;
     }
 
     // Create the invite notification elements
@@ -2448,14 +2498,6 @@ window.API.onInvites(async (_event, invites) => {
         const joinSplitButton = createElement('div', {
             className: 'notification-split-button',
         });
-
-        // Check if ChilloutVR is running to determine button layout
-        let isChilloutVRRunning = false;
-        try {
-            isChilloutVRRunning = await windowAPI.isChilloutVRRunning();
-        } catch (error) {
-            log('Failed to check ChilloutVR status for invite notification:', error);
-        }
 
         if (isChilloutVRRunning) {
             // Show single "Join In-Game" button when CVR is running
@@ -2578,12 +2620,12 @@ window.API.onInvites(async (_event, invites) => {
                 <div class="notification-content">
                     <div class="notification-main">
                         <div class="notification-text">
-                            <span class="notification-sender" data-user-id="${invite.user.id}">${invite.user.name}</span>
+                            <span class="notification-sender" data-user-id="${escapeHtml(invite.user.id)}">${apiTextHtml(invite.user.name)}</span>
                             <span class="notification-message">invited you to join</span>
                         </div>
                         <div class="notification-target">
                             <div class="notification-world-info">
-                                <span class="notification-world-name">${invite.instanceName}</span>
+                                <span class="notification-world-name">${apiTextHtml(invite.instanceName)}</span>
                             </div>
                         </div>
                     </div>
@@ -2621,7 +2663,6 @@ window.API.onInvites(async (_event, invites) => {
 // Janky invite request listener
 window.API.onInviteRequests((_event, requestInvites) => {
     log('Requests to Invite Received!');
-    log(requestInvites);
 
     clearInviteSection('invite-requests');
 
@@ -2666,7 +2707,7 @@ window.API.onInviteRequests((_event, requestInvites) => {
                 <div class="notification-content">
                     <div class="notification-main">
                         <div class="notification-text">
-                            <span class="notification-sender" data-user-id="${requestInvite.sender.id}">${requestInvite.sender.name}</span>
+                            <span class="notification-sender" data-user-id="${escapeHtml(requestInvite.sender.id)}">${apiTextHtml(requestInvite.sender.name)}</span>
                             <span class="notification-message">wants to join you</span>
                         </div>
                     </div>
@@ -2706,7 +2747,6 @@ window.API.onInviteRequests((_event, requestInvites) => {
 // Janky friend request listener
 window.API.onFriendRequests((_event, friendRequests) => {
     log('On Friend Requests received!');
-    log(friendRequests);
 
     clearInviteSection('friend-requests');
 
@@ -2726,11 +2766,12 @@ window.API.onFriendRequests((_event, friendRequests) => {
             tooltip: 'Accept Friend Request',
             onClick: async () => {
                 try {
+                    acceptButton.disabled = declineButton.disabled = true;
                     await window.API.acceptFriendRequest(friendRequest.id);
-                    window.API.refreshFriendRequests();
-                    // The count will be updated when the new friend requests are received
                 } catch (error) {
-                    pushToast('Failed to accept friend request', 'error');
+                    pushToast('Could not confirm friend request acceptance', 'error');
+                } finally {
+                    acceptButton.disabled = declineButton.disabled = false;
                 }
             },
         });
@@ -2741,11 +2782,12 @@ window.API.onFriendRequests((_event, friendRequests) => {
             tooltip: 'Decline Friend Request',
             onClick: async () => {
                 try {
+                    acceptButton.disabled = declineButton.disabled = true;
                     await window.API.declineFriendRequest(friendRequest.id);
-                    window.API.refreshFriendRequests();
-                    // The count will be updated when the new friend requests are received
                 } catch (error) {
                     pushToast('Failed to decline friend request', 'error');
+                } finally {
+                    acceptButton.disabled = declineButton.disabled = false;
                 }
             },
         });
@@ -2756,7 +2798,7 @@ window.API.onFriendRequests((_event, friendRequests) => {
                 <div class="notification-content">
                     <div class="notification-main">
                         <div class="notification-text">
-                            <span class="notification-sender" data-user-id="${friendRequest.id}">${friendRequest.name}</span>
+                            <span class="notification-sender" data-user-id="${escapeHtml(friendRequest.id)}">${apiTextHtml(friendRequest.name)}</span>
                             <span class="notification-message">sent you a friend request</span>
                         </div>
                     </div>
@@ -2794,7 +2836,6 @@ window.API.onFriendRequests((_event, friendRequests) => {
 window.API.onGroupInvitesUpdated((_event, payload) => {
     const invites = payload?.invites ?? [];
     log('Group Invites Received!');
-    log(invites);
 
     clearInviteSection('group-invites');
 
@@ -2869,13 +2910,13 @@ window.API.onGroupInvitesUpdated((_event, payload) => {
                 <div class="notification-content">
                     <div class="notification-main">
                         <div class="notification-text">
-                            <span class="notification-sender">${inviterName}</span>
+                            <span class="notification-sender">${apiTextHtml(inviterName)}</span>
                             <span class="notification-message">invited you to</span>
                         </div>
                         <div class="notification-target">
                             <div class="notification-world-info">
                                 <span class="material-symbols-outlined notification-world-icon">groups</span>
-                                <span class="notification-world-name notification-group-name">${groupName}</span>
+                                <span class="notification-world-name notification-group-name">${apiTextHtml(groupName)}</span>
                             </div>
                         </div>
                     </div>
@@ -2911,11 +2952,6 @@ window.API.onGetActiveUserWorlds((_event, ourWorlds) => {
     handleWorldsRefresh(ourWorlds);
 });
 
-// Add event listener for worlds category refresh
-window.API.onWorldsByCategoryRefresh((_event, categoryId, worlds) => {
-    handleWorldsByCategoryRefresh(categoryId, worlds);
-});
-
 // Janky active user avatars
 window.API.onGetActiveUserAvatars((_event, ourAvatars) => {
     handleAvatarsRefresh(ourAvatars);
@@ -2926,10 +2962,14 @@ window.API.onGetActiveUserProps((_event, ourProps) => {
     handlePropsRefresh(ourProps);
 });
 
+// Janky active user content failed
+window.API.onActiveUserContentFailed((_event, contentType) => {
+    handleUserContentFailed(contentType);
+});
+
 // Janky recent activity
 window.API.onRecentActivityUpdate((_event, recentActivities) => {
     log('[On] Recent Activity Update');
-    log(recentActivities);
 
     const historyWrapperNode = document.querySelector('.home-history--history-wrapper');
     const newNodes = [];
@@ -2955,8 +2995,8 @@ window.API.onRecentActivityUpdate((_event, recentActivities) => {
                 // truncate with an ellipsis without clobbering the type label next to it.
                 const formatStatus = ({ name, type }, typeClass) => {
                     if (!name) return `<span class="${typeClass}">${type}</span>`;
-                    if (!type) return `<span class="${typeClass}">${name}</span>`;
-                    return `<span class="history-world-name">${name}</span><span class="${typeClass}">${type}</span>`;
+                    if (!type) return `<span class="${typeClass}">${apiTextHtml(name)}</span>`;
+                    return `<span class="history-world-name">${apiTextHtml(name)}</span><span class="${typeClass}">${type}</span>`;
                 };
                 const previousInstanceInfo = formatStatus(getFriendStatus(recentActivity.previous), 'history-type-prev');
                 const currentInstanceInfo = formatStatus(getFriendStatus(recentActivity.current), 'history-type');
@@ -2969,10 +3009,10 @@ window.API.onRecentActivityUpdate((_event, recentActivities) => {
                 let activityUpdateNode = createElement('div', {
                     className: 'friend-history-node',
                     innerHTML:
-                        `<img ${imgOnlineClass} src="${friendImgSrc}" data-hash="${recentActivity.current.imageHash}"/>
+                        `<img ${imgOnlineClass} src="${escapeHtml(friendImgSrc)}" data-hash="${escapeHtml(recentActivity.current.imageHash)}"/>
                         <div class="friend-history-node--body">
                             <div class="friend-history-node--header">
-                                <p class="friend-name-history">${recentActivity.current.name}</p>
+                                <p class="friend-name-history">${apiTextHtml(recentActivity.current.name)}</p>
                                 <span class="friend-history-node--timestamp">${dateStr}</span>
                             </div>
                             <p class="friend-status-history friend-status-history--prev">${previousInstanceInfo}</p>
@@ -2996,13 +3036,13 @@ window.API.onRecentActivityUpdate((_event, recentActivities) => {
                 let inviteHistoryNode = createElement('div', {
                     className: 'friend-history-node invite-history-node',
                     innerHTML:
-                        `<img src="${userImgSrc}" data-hash="${invite.user.imageHash}"/>
+                        `<img src="${escapeHtml(userImgSrc)}" data-hash="${escapeHtml(invite.user.imageHash)}"/>
                         <div class="friend-history-node--body">
                             <div class="friend-history-node--header">
-                                <p class="friend-name-history">${invite.user.name}</p>
+                                <p class="friend-name-history">${apiTextHtml(invite.user.name)}</p>
                                 <span class="friend-history-node--timestamp">${dateStr}</span>
                             </div>
-                            <p class="friend-status-history">invited you to <strong>${invite.instanceName}</strong></p>
+                            <p class="friend-status-history">invited you to <strong>${apiTextHtml(invite.instanceName)}</strong></p>
                         </div>`,
                     onClick: () => ShowDetailsWrapper(DetailsType.User, invite.user.id),
                 });
@@ -3022,10 +3062,10 @@ window.API.onRecentActivityUpdate((_event, recentActivities) => {
                 let inviteRequestHistoryNode = createElement('div', {
                     className: 'friend-history-node invite-request-history-node',
                     innerHTML:
-                        `<img src="${userImgSrc}" data-hash="${inviteRequest.sender.imageHash}"/>
+                        `<img src="${escapeHtml(userImgSrc)}" data-hash="${escapeHtml(inviteRequest.sender.imageHash)}"/>
                         <div class="friend-history-node--body">
                             <div class="friend-history-node--header">
-                                <p class="friend-name-history">${inviteRequest.sender.name}</p>
+                                <p class="friend-name-history">${apiTextHtml(inviteRequest.sender.name)}</p>
                                 <span class="friend-history-node--timestamp">${dateStr}</span>
                             </div>
                             <p class="friend-status-history">requested an invite from you</p>
@@ -3403,8 +3443,33 @@ async function updateMatureContentSetting() {
     }
 }
 
+const verifyRelationships = document.getElementById('setting-verify-relationships');
+verifyRelationships.addEventListener('change', async () => {
+    try {
+        await window.API.updateConfig({ VerifyRelationships: verifyRelationships.checked });
+    } catch {
+        verifyRelationships.checked = !verifyRelationships.checked;
+        pushToast('Failed to save relationship settings', 'error');
+    }
+});
+
+setInterval(() => {
+    if (!verifyRelationships.checked || document.hidden || !currentActiveUser) return;
+    const profile = document.querySelector('[data-profile-id]');
+    const visible = new Set();
+    const detailsOpen = document.querySelector('.details-shade').getClientRects().length;
+    const selector = detailsOpen ? '[data-member-id]' : '[data-player-id], [data-friend-id]';
+    for (const element of document.querySelectorAll(selector)) {
+        const rect = element.getBoundingClientRect();
+        if (!rect.width || !rect.height || rect.bottom <= 0 || rect.top >= innerHeight) continue;
+        visible.add(element.dataset.memberId || element.dataset.playerId || element.dataset.friendId);
+    }
+    window.API.verifyRelationships(profile?.getClientRects().length ? profile.dataset.profileId : null, [...visible]);
+}, 60000);
+
 // Load initial settings from config
 window.API.getConfig().then(config => {
+    verifyRelationships.checked = !!config?.VerifyRelationships;
     if (config && config.CloseToSystemTray !== undefined) {
         closeToTrayCheckbox.checked = config.CloseToSystemTray;
     }
@@ -3746,6 +3811,38 @@ document.querySelector('#props-refresh')?.addEventListener('click', () => {
     window.API.refreshGetActiveUserProps();
 });
 
+document.querySelectorAll('.content-sort').forEach(async (container) => {
+    const contentType = container.dataset.content;
+    const orderDropdown = container.querySelector('.content-sort-order');
+    const directionButton = container.querySelector('.content-sort-direction');
+    let sort;
+
+    const showSort = (newSort) => {
+        sort = newSort;
+        orderDropdown.value = sort.order;
+        directionButton.textContent = sort.ascending ? 'arrow_upward' : 'arrow_downward';
+        directionButton.dataset.tooltip = sort.ascending ? 'Ascending' : 'Descending';
+    };
+
+    const changeSort = async (newSort) => {
+        const previousSort = sort;
+        showSort(newSort);
+        try {
+            await window.API.updateConfig({ ContentSort: { [contentType]: newSort } });
+            document.querySelector(`#${contentType}-refresh`).click();
+        }
+        catch (error) {
+            showSort(previousSort);
+            pushToast(`Error saving setting: ${error}`, 'error');
+        }
+    };
+
+    orderDropdown.addEventListener('change', () => changeSort({ ...sort, order: orderDropdown.value }));
+    directionButton.addEventListener('click', () => changeSort({ ...sort, ascending: !sort.ascending }));
+
+    showSort((await window.API.getConfig()).ContentSort[contentType]);
+});
+
 // Props and World functions moved to user_content.js module
 
 // Function to handle new content discovery
@@ -3764,9 +3861,6 @@ async function handleNewContentDiscovery() {
     searchBar.disabled = true;
 
     try {
-        // Import the data objects from user_content module
-        const userContentModule = await import('./astrolib/user_content.js');
-        
         // Get search output containers
         const searchOutputUsers = document.querySelector('.search-output--users');
         const searchOutputWorlds = document.querySelector('.search-output--worlds');
@@ -3778,199 +3872,137 @@ async function handleNewContentDiscovery() {
         const avatarResults = [];
         const propsResults = [];
 
-        // Check if we have any data, if not, try to refresh content first
-        if (Object.keys(userContentModule.avatarsData).length === 0 && 
-            Object.keys(userContentModule.worldsData).length === 0 && 
-            Object.keys(userContentModule.propsData).length === 0) {
-            
-            log('No data found, refreshing content first...');
-            
-            // Create promises that resolve when the data is actually loaded
-            const avatarsPromise = new Promise((resolve) => {
-                const checkAvatarsData = () => {
-                    if (Object.keys(userContentModule.avatarsData).length > 0) {
-                        resolve();
-                    } else {
-                        setTimeout(checkAvatarsData, 100);
-                    }
-                };
-                checkAvatarsData();
+        // We need to fetch from the system categories directly
+        // since these are not included in the user's regular collections
+        const [avatars, props, newWorlds] = await Promise.all([
+            window.API.getAvatarsByCategory('new'),
+            window.API.getPropsByCategory('new'),
+            window.API.getWorldsByCategory('wrldnew', 0, 'Default', 'Ascending').catch(error => {
+                log('Error fetching new worlds:', error);
+                pushToast('Error fetching new worlds', 'error');
+                return [];
+            }),
+        ]);
+
+        // Process new avatars
+        for (const avatar of avatars) {
+            const creatorInfo = avatar.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(avatar.author.name)}</p>` : '';
+
+            const additionalInfo = `
+                ${creatorInfo}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">person_outline</span>Avatar
+                </div>`;
+
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(avatar.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(avatar.name)}</p>
+                        <p class="search-result-type">avatar</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.Avatar, avatar.id),
             });
-            
-            const propsPromise = new Promise((resolve) => {
-                const checkPropsData = () => {
-                    if (Object.keys(userContentModule.propsData).length > 0) {
-                        resolve();
-                    } else {
-                        setTimeout(checkPropsData, 100);
-                    }
-                };
-                checkPropsData();
-            });
-            
-            // Trigger refresh calls
-            const refreshPromises = Promise.all([
-                window.API.refreshGetActiveUserAvatars(),
-                window.API.refreshGetActiveUserWorlds(), 
-                window.API.refreshGetActiveUserProps()
-            ]);
-            
-            // Wait for both refresh calls to complete AND data to be populated
-            await Promise.all([
-                refreshPromises,
-                avatarsPromise,
-                propsPromise
-            ]);
-            
-            log('Data refresh completed and populated');
-            
-            // Set loading flags to prevent duplicate loading when navigating to My Content pages
-            const displayAvatars = document.querySelector('#display-avatars');
-            const displayWorlds = document.querySelector('#display-worlds');
-            const displayProps = document.querySelector('#display-props');
-            
-            if (displayAvatars) displayAvatars.setAttribute('loaded-avatars', '');
-            if (displayWorlds) displayWorlds.setAttribute('loaded-worlds', '');
-            if (displayProps) displayProps.setAttribute('loaded-props', '');
-            
-            log('Set loading flags for avatars, worlds, and props pages');
+
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(avatar.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = avatar.imageHash;
+
+            avatarResults.push(searchResult);
         }
 
-        // Filter avatars for 'avtr_new' category
-        Object.values(userContentModule.avatarsData || {}).forEach(avatar => {
-            if (avatar.categories && avatar.categories.includes('avtr_new')) {
-                log(`Found new avatar: ${avatar.name} with categories: ${JSON.stringify(avatar.categories)}`);
-                
-                const creatorInfo = avatar.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${avatar.author.name}</p>` : '';
+        log(`Fetched ${newWorlds.length} new worlds from wrldnew category`);
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">person_outline</span>Avatar
-                    </div>`;
-
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${avatar.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${avatar.name}</p>
-                            <p class="search-result-type">avatar</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.Avatar, avatar.id),
-                });
-
-                // Set background image - use cached image if available, otherwise placeholder
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                const cachedImage = getCachedImage(avatar.imageHash);
-                thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = avatar.imageHash;
-
-                avatarResults.push(searchResult);
+        // Process new worlds
+        for (const world of newWorlds) {
+            // Handle tags if available
+            let tagsList = '';
+            if (world.tags && world.tags.length > 0) {
+                const tagElements = world.tags.slice(0, 3).map(tag =>
+                    `<span class="world-tag">${apiTextHtml(tag)}</span>`
+                ).join('');
+                tagsList = `<div class="world-tags">${tagElements}</div>`;
             }
-        });
 
-        // For worlds, we need to fetch from the 'wrldnew' system category directly
-        // since these are not included in the user's regular world collection
-        try {
-            log('Fetching new worlds from wrldnew category...');
-            const newWorlds = await window.API.getWorldsByCategory('wrldnew', 0, 'Default', 'Ascending');
-            log(`Fetched ${newWorlds.length} new worlds from wrldnew category`);
-            
-            // Process new worlds
-            for (const world of newWorlds) {
-                // Handle tags if available
-                let tagsList = '';
-                if (world.tags && world.tags.length > 0) {
-                    const tagElements = world.tags.slice(0, 3).map(tag =>
-                        `<span class="world-tag">${tag}</span>`
-                    ).join('');
-                    tagsList = `<div class="world-tags">${tagElements}</div>`;
-                }
+            const creatorInfo = world.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(world.author.name)}</p>` : '';
 
-                const creatorInfo = world.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${world.author.name}</p>` : '';
+            const additionalInfo = `
+                ${creatorInfo}
+                ${tagsList}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">travel_explore</span>Explore
+                </div>`;
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    ${tagsList}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">travel_explore</span>Explore
-                    </div>`;
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(world.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(world.name)}</p>
+                        <p class="search-result-type">world</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.World, world.id),
+            });
 
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${world.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${world.name}</p>
-                            <p class="search-result-type">world</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.World, world.id),
-                });
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(world.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = world.imageHash;
 
-                // Set placeholder background image
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                thumbnailContainer.style.backgroundImage = 'url(\'img/ui/placeholder.png\')';
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = world.imageHash;
-
-                worldsResults.push(searchResult);
-            }
-        } catch (error) {
-            log('Error fetching new worlds:', error);
-            pushToast('Error fetching new worlds', 'error');
+            worldsResults.push(searchResult);
         }
 
-        // Filter props for 'prop_new' category
-        Object.values(userContentModule.propsData || {}).forEach(prop => {
-            if (prop.categories && prop.categories.includes('prop_new')) {
-                log(`Found new prop: ${prop.name} with categories: ${JSON.stringify(prop.categories)}`);
-                
-                const creatorInfo = prop.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${prop.author.name}</p>` : '';
+        // Process new props
+        for (const prop of props) {
+            const creatorInfo = prop.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(prop.author.name)}</p>` : '';
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">category</span>Prop
-                    </div>`;
+            const additionalInfo = `
+                ${creatorInfo}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">category</span>Prop
+                </div>`;
 
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${prop.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${prop.name}</p>
-                            <p class="search-result-type">prop</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.Prop, prop.id),
-                });
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(prop.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(prop.name)}</p>
+                        <p class="search-result-type">prop</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.Prop, prop.id),
+            });
 
-                // Set background image - use cached image if available, otherwise placeholder
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                const cachedImage = getCachedImage(prop.imageHash);
-                thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = prop.imageHash;
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(prop.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = prop.imageHash;
 
-                propsResults.push(searchResult);
-            }
-        });
+            propsResults.push(searchResult);
+        }
 
         log(`New content discovery results: Avatars: ${avatarResults.length}, Worlds: ${worldsResults.length}, Props: ${propsResults.length}`);
 
@@ -4037,9 +4069,6 @@ async function handleRecentlyUpdatedDiscovery() {
     searchBar.disabled = true;
 
     try {
-        // Import the data objects from user_content module
-        const userContentModule = await import('./astrolib/user_content.js');
-        
         // Get search output containers
         const searchOutputUsers = document.querySelector('.search-output--users');
         const searchOutputWorlds = document.querySelector('.search-output--worlds');
@@ -4051,199 +4080,137 @@ async function handleRecentlyUpdatedDiscovery() {
         const avatarResults = [];
         const propsResults = [];
 
-        // Check if we have any data, if not, try to refresh content first
-        if (Object.keys(userContentModule.avatarsData).length === 0 && 
-            Object.keys(userContentModule.worldsData).length === 0 && 
-            Object.keys(userContentModule.propsData).length === 0) {
-            
-            log('No data found, refreshing content first...');
-            
-            // Create promises that resolve when the data is actually loaded
-            const avatarsPromise = new Promise((resolve) => {
-                const checkAvatarsData = () => {
-                    if (Object.keys(userContentModule.avatarsData).length > 0) {
-                        resolve();
-                    } else {
-                        setTimeout(checkAvatarsData, 100);
-                    }
-                };
-                checkAvatarsData();
+        // We need to fetch from the system categories directly
+        // since these are not included in the user's regular collections
+        const [avatars, props, recentlyUpdatedWorlds] = await Promise.all([
+            window.API.getAvatarsByCategory('recentlyUpdated'),
+            window.API.getPropsByCategory('recentlyUpdated'),
+            window.API.getWorldsByCategory('wrldrecentlyupdated', 0, 'Default', 'Ascending').catch(error => {
+                log('Error fetching recently updated worlds:', error);
+                pushToast('Error fetching recently updated worlds', 'error');
+                return [];
+            }),
+        ]);
+
+        // Process recently updated avatars
+        for (const avatar of avatars) {
+            const creatorInfo = avatar.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(avatar.author.name)}</p>` : '';
+
+            const additionalInfo = `
+                ${creatorInfo}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">person_outline</span>Avatar
+                </div>`;
+
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(avatar.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(avatar.name)}</p>
+                        <p class="search-result-type">avatar</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.Avatar, avatar.id),
             });
-            
-            const propsPromise = new Promise((resolve) => {
-                const checkPropsData = () => {
-                    if (Object.keys(userContentModule.propsData).length > 0) {
-                        resolve();
-                    } else {
-                        setTimeout(checkPropsData, 100);
-                    }
-                };
-                checkPropsData();
-            });
-            
-            // Trigger refresh calls
-            const refreshPromises = Promise.all([
-                window.API.refreshGetActiveUserAvatars(),
-                window.API.refreshGetActiveUserWorlds(), 
-                window.API.refreshGetActiveUserProps()
-            ]);
-            
-            // Wait for both refresh calls to complete AND data to be populated
-            await Promise.all([
-                refreshPromises,
-                avatarsPromise,
-                propsPromise
-            ]);
-            
-            log('Data refresh completed and populated');
-            
-            // Set loading flags to prevent duplicate loading when navigating to My Content pages
-            const displayAvatars = document.querySelector('#display-avatars');
-            const displayWorlds = document.querySelector('#display-worlds');
-            const displayProps = document.querySelector('#display-props');
-            
-            if (displayAvatars) displayAvatars.setAttribute('loaded-avatars', '');
-            if (displayWorlds) displayWorlds.setAttribute('loaded-worlds', '');
-            if (displayProps) displayProps.setAttribute('loaded-props', '');
-            
-            log('Set loading flags for avatars, worlds, and props pages');
+
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(avatar.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = avatar.imageHash;
+
+            avatarResults.push(searchResult);
         }
 
-        // Filter avatars for 'avtr_recently' category
-        Object.values(userContentModule.avatarsData || {}).forEach(avatar => {
-            if (avatar.categories && avatar.categories.includes('avtr_recently')) {
-                log(`Found recently updated avatar: ${avatar.name} with categories: ${JSON.stringify(avatar.categories)}`);
-                
-                const creatorInfo = avatar.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${avatar.author.name}</p>` : '';
+        log(`Fetched ${recentlyUpdatedWorlds.length} recently updated worlds from wrldrecentlyupdated category`);
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">person_outline</span>Avatar
-                    </div>`;
-
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${avatar.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${avatar.name}</p>
-                            <p class="search-result-type">avatar</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.Avatar, avatar.id),
-                });
-
-                // Set background image - use cached image if available, otherwise placeholder
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                const cachedImage = getCachedImage(avatar.imageHash);
-                thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = avatar.imageHash;
-
-                avatarResults.push(searchResult);
+        // Process recently updated worlds
+        for (const world of recentlyUpdatedWorlds) {
+            // Handle tags if available
+            let tagsList = '';
+            if (world.tags && world.tags.length > 0) {
+                const tagElements = world.tags.slice(0, 3).map(tag =>
+                    `<span class="world-tag">${apiTextHtml(tag)}</span>`
+                ).join('');
+                tagsList = `<div class="world-tags">${tagElements}</div>`;
             }
-        });
 
-        // For worlds, we need to fetch from the 'wrldrecentlyupdated' system category directly
-        // since these are not included in the user's regular world collection
-        try {
-            log('Fetching recently updated worlds from wrldrecentlyupdated category...');
-            const recentlyUpdatedWorlds = await window.API.getWorldsByCategory('wrldrecentlyupdated', 0, 'Default', 'Ascending');
-            log(`Fetched ${recentlyUpdatedWorlds.length} recently updated worlds from wrldrecentlyupdated category`);
-            
-            // Process recently updated worlds
-            for (const world of recentlyUpdatedWorlds) {
-                // Handle tags if available
-                let tagsList = '';
-                if (world.tags && world.tags.length > 0) {
-                    const tagElements = world.tags.slice(0, 3).map(tag =>
-                        `<span class="world-tag">${tag}</span>`
-                    ).join('');
-                    tagsList = `<div class="world-tags">${tagElements}</div>`;
-                }
+            const creatorInfo = world.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(world.author.name)}</p>` : '';
 
-                const creatorInfo = world.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${world.author.name}</p>` : '';
+            const additionalInfo = `
+                ${creatorInfo}
+                ${tagsList}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">travel_explore</span>Explore
+                </div>`;
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    ${tagsList}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">travel_explore</span>Explore
-                    </div>`;
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(world.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(world.name)}</p>
+                        <p class="search-result-type">world</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.World, world.id),
+            });
 
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${world.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${world.name}</p>
-                            <p class="search-result-type">world</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.World, world.id),
-                });
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(world.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = world.imageHash;
 
-                // Set placeholder background image
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                thumbnailContainer.style.backgroundImage = 'url(\'img/ui/placeholder.png\')';
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = world.imageHash;
-
-                worldsResults.push(searchResult);
-            }
-        } catch (error) {
-            log('Error fetching recently updated worlds:', error);
-            pushToast('Error fetching recently updated worlds', 'error');
+            worldsResults.push(searchResult);
         }
 
-        // Filter props for 'prop_recently' category
-        Object.values(userContentModule.propsData || {}).forEach(prop => {
-            if (prop.categories && prop.categories.includes('prop_recently')) {
-                log(`Found recently updated prop: ${prop.name} with categories: ${JSON.stringify(prop.categories)}`);
-                
-                const creatorInfo = prop.author ? 
-                    `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${prop.author.name}</p>` : '';
+        // Process recently updated props
+        for (const prop of props) {
+            const creatorInfo = prop.author ?
+                `<p class="creator-info"><span class="material-symbols-outlined">person</span>By: ${apiTextHtml(prop.author.name)}</p>` : '';
 
-                const additionalInfo = `
-                    ${creatorInfo}
-                    <div class="search-result-detail">
-                        <span class="material-symbols-outlined">category</span>Prop
-                    </div>`;
+            const additionalInfo = `
+                ${creatorInfo}
+                <div class="search-result-detail">
+                    <span class="material-symbols-outlined">category</span>Prop
+                </div>`;
 
-                let searchResult = createElement('div', {
-                    className: 'search-output--node',
-                    innerHTML: `
-                        <div class="thumbnail-container">
-                            <img src="img/ui/placeholder.png" data-hash="${prop.imageHash}" class="hidden"/>
-                        </div>
-                        <div class="search-result-content">
-                            <p class="search-result-name">${prop.name}</p>
-                            <p class="search-result-type">prop</p>
-                            ${additionalInfo}
-                        </div>
-                    `,
-                    onClick: () => ShowDetailsWrapper(DetailsType.Prop, prop.id),
-                });
+            let searchResult = createElement('div', {
+                className: 'search-output--node',
+                innerHTML: `
+                    <div class="thumbnail-container">
+                        <img src="img/ui/placeholder.png" data-hash="${escapeHtml(prop.imageHash)}" class="hidden"/>
+                    </div>
+                    <div class="search-result-content">
+                        <p class="search-result-name">${apiTextHtml(prop.name)}</p>
+                        <p class="search-result-type">prop</p>
+                        ${additionalInfo}
+                    </div>
+                `,
+                onClick: () => ShowDetailsWrapper(DetailsType.Prop, prop.id),
+            });
 
-                // Set background image - use cached image if available, otherwise placeholder
-                const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
-                const cachedImage = getCachedImage(prop.imageHash);
-                thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
-                thumbnailContainer.style.backgroundSize = 'cover';
-                thumbnailContainer.dataset.hash = prop.imageHash;
+            // Set background image - use cached image if available, otherwise placeholder
+            const thumbnailContainer = searchResult.querySelector('.thumbnail-container');
+            const cachedImage = getCachedImage(prop.imageHash);
+            thumbnailContainer.style.backgroundImage = `url('${cachedImage}')`;
+            thumbnailContainer.style.backgroundSize = 'cover';
+            thumbnailContainer.dataset.hash = prop.imageHash;
 
-                propsResults.push(searchResult);
-            }
-        });
+            propsResults.push(searchResult);
+        }
 
         log(`Recently updated discovery results: Avatars: ${avatarResults.length}, Worlds: ${worldsResults.length}, Props: ${propsResults.length}`);
 

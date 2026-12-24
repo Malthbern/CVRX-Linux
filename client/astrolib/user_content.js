@@ -1,3 +1,4 @@
+import { apiTextHtml, decodeHtmlEntities, escapeHtml } from './html.js';
 // ===================
 // USER CONTENT MODULE
 // ===================
@@ -6,7 +7,7 @@ import { pushToast } from './toasty_notifications.js';
 import { applyTooltips } from './tooltip.js';
 import { createElement } from '../frontend.js';
 import { showFavouritesModal } from './favourites_modal.js';
-import { applyAutoFitFont, decodeHtmlEntities } from './details_constructor.js';
+import { applyAutoFitFont } from './details_constructor.js';
 
 // Material Symbol that best represents each instance privacy / status label.
 // Falls back to a generic help icon for anything not in the table.
@@ -200,7 +201,7 @@ function updateFriendFilterButtons() {
 
         const categoryButton = createElement('button', {
             className: 'filter-button',
-            innerHTML: `<span class="material-symbols-outlined">label</span>${category.name}`,
+            innerHTML: `<span class="material-symbols-outlined">label</span>${apiTextHtml(category.name)}`,
             onClick: () => handleFriendFilterClick(category.id, categoryButton)
         });
         categoryButton.dataset.filter = category.id;
@@ -240,20 +241,11 @@ function applyFriendFilter(filterType) {
         } else if (filterType === 'online') {
             matchesButtonFilter = isOnline;
         } else {
-            // For category filters, we need to check the friend's categories
-            // We need to get the friend data to check their categories
-            const friendNameElement = card.querySelector('.friend-name');
-            const friendName = friendNameElement.textContent;
-            
-            // Find the friend in our friends data by name
-            const friendData = Object.values(friendsData || {}).find(friend => friend.name === friendName);
+            // The visible name may be decoded or shared by several users.
+            const friendData = friendsData[card.dataset.friendId];
             
             if (friendData && friendData.categories && Array.isArray(friendData.categories)) {
                 matchesButtonFilter = friendData.categories.includes(filterType);
-                // Debug logging
-                if (filterType !== 'all' && filterType !== 'online') {
-                    log(`Friend: ${friendName}, Categories: ${JSON.stringify(friendData.categories)}, Filter: ${filterType}, Matches: ${matchesButtonFilter}`);
-                }
             } else {
                 // If no categories or friend not found, don't show for category filters
                 matchesButtonFilter = false;
@@ -276,8 +268,7 @@ export { applyFriendFilter };
 
 // Function to handle friends refresh
 export function handleFriendsRefresh(friends, isRefresh) {
-    log('Friends Refresh! isRefresh: ' + isRefresh);
-    log(friends);
+    log(`Friends ${isRefresh ? 'refresh' : 'update'}: ${friends.length}`);
 
     // Store friends data globally for category filtering
     friendsData = {};
@@ -288,6 +279,8 @@ export function handleFriendsRefresh(friends, isRefresh) {
     const friendsBarNode = document.querySelector('.friends-sidebar-container');
     const friendsListNode = document.querySelector('.friends-wrapper');
 
+    const sidebarScroll = friendsBarNode.scrollTop;
+    const listScroll = friendsListNode.scrollTop;
     let totalFriends = 0;
 
     // Friends Sidebar Categories (ordered as they should appear)
@@ -363,10 +356,10 @@ export function handleFriendsRefresh(friends, isRefresh) {
             let onlineFriendNode = createElement('div', {
                 className: 'friends-sidebar--online-friend-node',
                 innerHTML:
-                    `<img class="online-friend-node--image" src="${friendImgSrc}" data-hash="${friend.imageHash}"/>
-                    <p class="online-friend-node--name">${friend.name}</p>
+                    `<img class="online-friend-node--image" src="${escapeHtml(friendImgSrc)}" data-hash="${escapeHtml(friend.imageHash)}"/>
+                    <p class="online-friend-node--name">${apiTextHtml(friend.name)}</p>
                     <p class="online-friend-node--status ${onlineFriendInPrivateClass}">${instanceTypeStr}</p>
-                    <p class="online-friend-node--world" data-tooltip="${name}">${name}</p>`,
+                    <p class="online-friend-node--world" data-tooltip="${apiTextHtml(name)}">${apiTextHtml(name)}</p>`,
                 onClick: () => ShowDetailsWrapper(DetailsType.User, friend.id),
             });
 
@@ -418,7 +411,7 @@ export function handleFriendsRefresh(friends, isRefresh) {
         if (friend.featuredBadge && friend.featuredBadge.name && friend.featuredBadge.name !== 'No badge featured') {
             badgeIndicator = `<div class="badge-indicator">
                 <span class="material-symbols-outlined">workspace_premium</span>
-                ${friend.featuredBadge.name}
+                ${apiTextHtml(friend.featuredBadge.name)}
             </div>`;
         }
 
@@ -436,7 +429,7 @@ export function handleFriendsRefresh(friends, isRefresh) {
         const worldRowHtml = showWorldRow
             ? `<div class="friend-status-row friend-status-world-row">
                    <span class="material-symbols-outlined">pin_drop</span>
-                   <span>${name}</span>
+                   <span>${apiTextHtml(name)}</span>
                </div>`
             : '';
         const statusDetailsHtml = (typeRowHtml || worldRowHtml)
@@ -452,7 +445,7 @@ export function handleFriendsRefresh(friends, isRefresh) {
             innerHTML: `
                 ${badgeIndicator}
                 <div class="thumbnail-container">
-                    <img src="${friendImgSrc}" data-hash="${friend.imageHash}" class="hidden"/>
+                    <img src="${escapeHtml(friendImgSrc)}" data-hash="${escapeHtml(friend.imageHash)}" class="hidden"/>
                     ${statusIndicator}
                     <div class="card-quick-actions">
                         <button type="button" class="card-quick-action notification-toggle" data-tooltip="Notifications off">
@@ -464,12 +457,14 @@ export function handleFriendsRefresh(friends, isRefresh) {
                     </div>
                 </div>
                 <div class="friend-content">
-                    <p class="friend-name">${friend.name}</p>
+                    <p class="friend-name">${apiTextHtml(friend.name)}</p>
                     ${statusDetailsHtml}
                 </div>
             `,
             onClick: () => ShowDetailsWrapper(DetailsType.User, friend.id),
         });
+
+        friendCard.dataset.friendId = friend.id;
 
         // Set placeholder background image and data-hash directly on the container
         const thumbnailContainer = friendCard.querySelector('.thumbnail-container');
@@ -479,20 +474,15 @@ export function handleFriendsRefresh(friends, isRefresh) {
         // shared .friend-name rule, scales down for long names instead of wrapping.
         applyAutoFitFont(friendCard.querySelector('.friend-name'), { maxFontSize: 16, minFontSize: 10 });
 
-        // Notification toggle — fetch initial state in the background, then
-        // mirror the details-page button's enabled/disabled visual state.
         const notificationButton = friendCard.querySelector('.notification-toggle');
-        let notificationEnabled = false;
+        let notificationEnabled = friend.notificationEnabled;
         const renderNotificationState = () => {
             notificationButton.querySelector('.material-symbols-outlined').textContent =
                 notificationEnabled ? 'notifications_active' : 'notifications_off';
             notificationButton.classList.toggle('active', notificationEnabled);
             notificationButton.dataset.tooltip = notificationEnabled ? 'Notifications on' : 'Notifications off';
         };
-        window.API.isFriendNotificationEnabled(friend.id).then(enabled => {
-            notificationEnabled = enabled;
-            renderNotificationState();
-        }).catch(err => log(`Failed to read notification state for ${friend.id}: ${err}`));
+        renderNotificationState();
 
         notificationButton.addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -552,6 +542,10 @@ export function handleFriendsRefresh(friends, isRefresh) {
 
         friendsBarNode.appendChild(category);
     }
+
+    applyFriendFilter(document.querySelector('.friends-filter-controls .filter-button.active')?.dataset.filter || 'all');
+    friendsBarNode.scrollTop = sidebarScroll;
+    friendsListNode.scrollTop = listScroll;
 
     // Update the Total Friend Counter :)
     document.querySelector('#friend-count').textContent = totalFriends;
@@ -669,7 +663,7 @@ function updateAvatarFilterButtons() {
         if (category.id.startsWith('avatars_')) {
             const categoryButton = createElement('button', {
                 className: 'filter-button',
-                innerHTML: `<span class="material-symbols-outlined">label</span>${category.name}`,
+                innerHTML: `<span class="material-symbols-outlined">label</span>${apiTextHtml(category.name)}`,
                 onClick: () => handleAvatarFilterClick(category.id, categoryButton)
             });
             categoryButton.dataset.filter = category.id;
@@ -703,27 +697,20 @@ function applyAvatarFilter(filterType) {
         
         let matchesButtonFilter = false;
         
-        // Find the avatar in our avatars data by name
-        const avatarNameElement = card.querySelector('.card-name');
-        const avatarNameText = avatarNameElement.textContent;
-        
-        // Find the avatar in our avatars data by name
-        const avatarData = Object.values(avatarsData || {}).find(avatar => avatar.name === avatarNameText);
+        // Find the avatar in our avatars data by id
+        const avatarData = avatarsData[card.dataset.id];
+        card.style.order = avatarData?.categoryPositions?.[filterType] ?? '';
         
         if (avatarData) {
-            log(`Avatar: ${avatarNameText}, Categories: ${JSON.stringify(avatarData.categories)}, Filter: ${filterType}`);
-            
             if (avatarData.categories && Array.isArray(avatarData.categories)) {
                 matchesButtonFilter = avatarData.categories.includes(filterType);
             } else {
                 // If no categories array exists, show for 'avtrmine' filter (assume it's user's avatar)
                 matchesButtonFilter = filterType === 'avtrmine';
-                log(`Avatar ${avatarNameText} has no categories, treating as ${filterType === 'avtrmine' ? 'owned' : 'not owned'}`);
             }
         } else {
             // If avatar not found in data, show for 'avtrmine' filter as fallback
             matchesButtonFilter = filterType === 'avtrmine';
-            log(`Avatar ${avatarNameText} not found in avatarsData, treating as ${filterType === 'avtrmine' ? 'owned' : 'not owned'}`);
         }
         
         // Show card only if it matches both text and button filters
@@ -743,7 +730,6 @@ export { applyAvatarFilter };
 // Function to handle active user avatars refresh
 export function handleAvatarsRefresh(ourAvatars) {
     log('[On] GetActiveUserAvatars');
-    log(ourAvatars);
 
     // Store avatars data globally for category filtering
     // Clear the existing object and repopulate it instead of reassigning
@@ -769,7 +755,7 @@ export function handleAvatarsRefresh(ourAvatars) {
             className: 'avatars-wrapper--avatars-node card-node',
             innerHTML: `
                 <div class="thumbnail-container">
-                    <img src="${imgSrc}" data-hash="${ourAvatar.imageHash}" class="hidden"/>
+                    <img src="${escapeHtml(imgSrc)}" data-hash="${escapeHtml(ourAvatar.imageHash)}" class="hidden"/>
                     <div class="card-quick-actions">
                         <button type="button" class="card-quick-action favourite-toggle${avatarFavouritedClass}" data-tooltip="Manage favourite categories">
                             <span class="material-symbols-outlined">favorite</span>
@@ -777,7 +763,7 @@ export function handleAvatarsRefresh(ourAvatars) {
                     </div>
                 </div>
                 <div class="card-content">
-                    <p class="card-name">${ourAvatar.name}</p>
+                    <p class="card-name">${apiTextHtml(ourAvatar.name)}</p>
                     <div class="card-detail">
                         <span class="material-symbols-outlined">emoji_people</span>Avatar
                     </div>
@@ -789,6 +775,7 @@ export function handleAvatarsRefresh(ourAvatars) {
         // Set placeholder background image and data-hash directly on the container
         const thumbnailContainer = avatarNode.querySelector('.thumbnail-container');
         setImageSource(thumbnailContainer, ourAvatar.imageHash, true);
+        avatarNode.dataset.id = ourAvatar.id;
 
         // Wire favourite quick-action
         const avatarFavouriteButton = avatarNode.querySelector('.favourite-toggle');
@@ -918,20 +905,13 @@ export { worldsData };
 export async function loadWorldCategories() {
     try {
         const categories = await window.API.getCategories();
-        log('Raw categories from API:');
-        log(categories);
         
         if (categories && categories.worlds) {
-            log('World categories before filtering:');
-            log(categories.worlds);
-            
             // Filter out the categories we want to ignore
             worldCategories = categories.worlds.filter(category => 
                 !['wrldactive', 'wrldnew', 'wrldtrending', 'wrldavatars', 'wrldpublic', 'wrldrecentlyupdated'].includes(category.id)
             );
             
-            log('World categories after filtering:');
-            log(worldCategories);
             updateWorldFilterButtons();
         } else {
             log('No world categories found in API response');
@@ -977,7 +957,7 @@ function updateWorldFilterButtons() {
         if (category.id.startsWith('worlds_')) {
             const categoryButton = createElement('button', {
                 className: 'filter-button',
-                innerHTML: `<span class="material-symbols-outlined">label</span>${category.name}`,
+                innerHTML: `<span class="material-symbols-outlined">label</span>${apiTextHtml(category.name)}`,
                 onClick: () => handleWorldFilterClick(category.id, categoryButton)
             });
             categoryButton.dataset.filter = category.id;
@@ -1017,22 +997,17 @@ function applyWorldFilter(filterType) {
         
         let matchesButtonFilter = false;
         
-        // Find the world in our worlds data by name
-        const worldNameElement = card.querySelector('.card-name');
-        const worldNameText = worldNameElement.textContent;
-        
-        // Find the world in our worlds data by name
-        const worldData = Object.values(worldsData || {}).find(world => world.name === worldNameText);
+        // Find the world in our worlds data by id
+        const worldData = worldsData[card.dataset.id];
+        card.style.order = worldData?.categoryPositions?.[filterType] ?? '';
         
         if (worldData && worldData.categories && Array.isArray(worldData.categories)) {
             matchesButtonFilter = worldData.categories.includes(filterType);
-            log(`World: ${worldNameText}, Categories: ${JSON.stringify(worldData.categories)}, Filter: ${filterType}, Matches: ${matchesButtonFilter}`);
         } else {
             // If no categories found, only show for fallback cases where we know the world should match
             // For "wrldmine" filter, we shouldn't show worlds without proper category data
             // For custom categories, we also shouldn't show worlds without categories
             matchesButtonFilter = false;
-            log(`World ${worldNameText} has no categories or not found in worldsData, hiding for filter: ${filterType}`);
         }
         
         // Show card only if it matches both text and button filters
@@ -1052,7 +1027,6 @@ export { applyWorldFilter };
 // Function to handle active user worlds refresh
 export function handleWorldsRefresh(ourWorlds) {
     log('[On] GetActiveUserWorlds');
-    log(ourWorlds);
 
     // Store worlds data globally for category filtering
     // Clear the existing object and repopulate it instead of reassigning
@@ -1074,7 +1048,7 @@ export function handleWorldsRefresh(ourWorlds) {
         // Player count indicator for worlds
         const playerCount = ourWorld.playerCount?
             `<div class="player-count-indicator">
-                <span class="material-symbols-outlined">group</span>${ourWorld.playerCount}
+                <span class="material-symbols-outlined">group</span>${escapeHtml(ourWorld.playerCount)}
             </div>` : '';
 
         // Create card similar to search and friends layout
@@ -1085,7 +1059,7 @@ export function handleWorldsRefresh(ourWorlds) {
             innerHTML: `
                 ${playerCount}
                 <div class="thumbnail-container">
-                    <img src="${imgSrc}" data-hash="${ourWorld.imageHash}" class="hidden"/>
+                    <img src="${escapeHtml(imgSrc)}" data-hash="${escapeHtml(ourWorld.imageHash)}" class="hidden"/>
                     <div class="card-quick-actions">
                         <button type="button" class="card-quick-action favourite-toggle${worldFavouritedClass}" data-tooltip="Manage favourite categories">
                             <span class="material-symbols-outlined">favorite</span>
@@ -1093,7 +1067,7 @@ export function handleWorldsRefresh(ourWorlds) {
                     </div>
                 </div>
                 <div class="card-content">
-                    <p class="card-name">${ourWorld.name}</p>
+                    <p class="card-name">${apiTextHtml(ourWorld.name)}</p>
                     <div class="card-detail">
                         <span class="material-symbols-outlined">language</span>World
                     </div>
@@ -1105,6 +1079,7 @@ export function handleWorldsRefresh(ourWorlds) {
         // Set placeholder background image and data-hash directly on the container
         const thumbnailContainer = worldNode.querySelector('.thumbnail-container');
         setImageSource(thumbnailContainer, ourWorld.imageHash, true);
+        worldNode.dataset.id = ourWorld.id;
 
         // Wire favourite quick-action
         const worldFavouriteButton = worldNode.querySelector('.favourite-toggle');
@@ -1149,101 +1124,6 @@ export function handleWorldsRefresh(ourWorlds) {
     } else {
         log('No active filter button found, showing all worlds');
         // If no filter buttons exist yet, show all worlds
-        document.querySelectorAll('.worlds-wrapper--worlds-node').forEach(card => {
-            card.style.display = '';
-            card.classList.remove('filtered-item');
-        });
-    }
-}
-
-// Function to handle worlds by category refresh
-// NOTE: This is primarily for manual category refreshes now, since main loading uses handleWorldsRefresh
-export function handleWorldsByCategoryRefresh(categoryId, worlds) {
-    log(`[On] Worlds Category Refresh for ${categoryId} (manual refresh)`);
-    log(worlds);
-
-    // Store worlds data globally for category filtering
-    worlds.forEach(world => {
-        worldsData[world.id] = world;
-    });
-
-    log(`Loaded ${worlds.length} worlds for category ${categoryId} into worldsData`);
-
-    const worldDisplayNode = document.querySelector('.worlds-wrapper');
-    let docFragment = document.createDocumentFragment();
-
-    for (const world of worlds) {
-        // Use cached image or placeholder
-        const imgSrc = getCachedImage(world.imageHash);
-
-        // Player count indicator for worlds
-        const playerCount = world.playerCount?
-            `<div class="player-count-indicator">
-                <span class="material-symbols-outlined">group</span>${world.playerCount}
-            </div>` : '';
-
-        // Create card similar to search and friends layout
-        const worldNode = createElement('div', {
-            className: 'worlds-wrapper--worlds-node card-node',
-            innerHTML: `
-                ${playerCount}
-                <div class="thumbnail-container">
-                    <img src="${imgSrc}" data-hash="${world.imageHash}" class="hidden"/>
-                </div>
-                <div class="card-content">
-                    <p class="card-name">${world.name}</p>
-                    <div class="card-detail">
-                        <span class="material-symbols-outlined">language</span>World
-                    </div>
-                </div>
-            `,
-            onClick: () => ShowDetailsWrapper(DetailsType.World, world.id),
-        });
-
-        // Set placeholder background image and data-hash directly on the container
-        const thumbnailContainer = worldNode.querySelector('.thumbnail-container');
-        setImageSource(thumbnailContainer, world.imageHash, true);
-
-        docFragment.appendChild(worldNode);
-    }
-
-    worldDisplayNode.replaceChildren(docFragment);
-    
-    log(`Created ${worlds.length} world cards for category ${categoryId}`);
-    
-    // Hide loading state and show wrapper
-    const loadingElement = document.querySelector('.worlds-loading');
-    const wrapperElement = document.querySelector('.worlds-wrapper');
-    if (loadingElement) {
-        loadingElement.classList.add('hidden');
-    }
-    if (wrapperElement) {
-        wrapperElement.style.display = '';
-    }
-    
-    // Set loaded attribute and remove loading attribute
-    const displayElement = document.querySelector('#display-worlds');
-    if (displayElement) {
-        displayElement.setAttribute('loaded-worlds', '');
-        displayElement.removeAttribute('loading-worlds');
-    }
-    
-    // Apply text filter if there's any text in the filter input
-    const filterText = document.querySelector('#worlds-filter').value.toLowerCase();
-    if (filterText) {
-        log(`Applying text filter "${filterText}" to ${worlds.length} worlds`);
-        document.querySelectorAll('.worlds-wrapper--worlds-node').forEach(card => {
-            const worldName = card.querySelector('.card-name').textContent.toLowerCase();
-            if (worldName.includes(filterText)) {
-                card.style.display = '';
-                card.classList.remove('filtered-item');
-            } else {
-                card.style.display = 'none';
-                card.classList.add('filtered-item');
-            }
-        });
-    } else {
-        // Show all worlds if no text filter
         document.querySelectorAll('.worlds-wrapper--worlds-node').forEach(card => {
             card.style.display = '';
             card.classList.remove('filtered-item');
@@ -1377,7 +1257,7 @@ function updatePropFilterButtons() {
         if (category.id.startsWith('props_')) {
             const categoryButton = createElement('button', {
                 className: 'filter-button',
-                innerHTML: `<span class="material-symbols-outlined">label</span>${category.name}`,
+                innerHTML: `<span class="material-symbols-outlined">label</span>${apiTextHtml(category.name)}`,
                 onClick: () => handlePropFilterClick(category.id, categoryButton)
             });
             categoryButton.dataset.filter = category.id;
@@ -1411,23 +1291,17 @@ function applyPropFilter(filterType) {
         
         let matchesButtonFilter = false;
         
-        // Find the prop in our props data by name
-        const propNameElement = card.querySelector('.card-name');
-        const propNameText = propNameElement.textContent;
-        
-        // Find the prop in our props data by name
-        const propData = Object.values(propsData || {}).find(prop => prop.name === propNameText);
+        // Find the prop in our props data by id
+        const propData = propsData[card.dataset.id];
+        card.style.order = propData?.categoryPositions?.[filterType] ?? '';
         
         if (propData && propData.categories && Array.isArray(propData.categories)) {
             matchesButtonFilter = propData.categories.includes(filterType);
-            // Debug logging
-            log(`Prop: ${propNameText}, Categories: ${JSON.stringify(propData.categories)}, Filter: ${filterType}, Matches: ${matchesButtonFilter}`);
         } else {
             // If no categories found, only show for fallback cases where we know the prop should match
             // For "propmine" filter, we shouldn't show props without proper category data
             // For "propshared" and custom categories, we also shouldn't show props without categories
             matchesButtonFilter = false;
-            log(`Prop ${propNameText} has no categories or not found in propsData, hiding for filter: ${filterType}`);
         }
         
         // Show card only if it matches both text and button filters
@@ -1447,7 +1321,6 @@ export { applyPropFilter };
 // Function to handle active user props refresh
 export function handlePropsRefresh(ourProps) {
     log('[On] GetActiveUserProps');
-    log(ourProps);
 
     // Store props data globally for category filtering
     // Clear the existing object and repopulate it instead of reassigning
@@ -1471,7 +1344,7 @@ export function handlePropsRefresh(ourProps) {
             className: 'props-wrapper--props-node card-node',
             innerHTML: `
                 <div class="thumbnail-container">
-                    <img src="${imgSrc}" data-hash="${ourProp.imageHash}" class="hidden"/>
+                    <img src="${escapeHtml(imgSrc)}" data-hash="${escapeHtml(ourProp.imageHash)}" class="hidden"/>
                     <div class="card-quick-actions">
                         <button type="button" class="card-quick-action favourite-toggle${propFavouritedClass}" data-tooltip="Manage favourite categories">
                             <span class="material-symbols-outlined">favorite</span>
@@ -1479,7 +1352,7 @@ export function handlePropsRefresh(ourProps) {
                     </div>
                 </div>
                 <div class="card-content">
-                    <p class="card-name">${ourProp.name}</p>
+                    <p class="card-name">${apiTextHtml(ourProp.name)}</p>
                     <div class="card-detail">
                         <span class="material-symbols-outlined">view_in_ar</span>Prop
                     </div>
@@ -1491,6 +1364,7 @@ export function handlePropsRefresh(ourProps) {
         // Set placeholder background image and data-hash directly on the container
         const thumbnailContainer = propNode.querySelector('.thumbnail-container');
         setImageSource(thumbnailContainer, ourProp.imageHash, true);
+        propNode.dataset.id = ourProp.id;
 
         // Wire favourite quick-action
         const propFavouriteButton = propNode.querySelector('.favourite-toggle');
@@ -1529,6 +1403,27 @@ export function handlePropsRefresh(ourProps) {
     if (activeFilterButton) {
         const activeFilter = activeFilterButton.dataset.filter;
         applyPropFilter(activeFilter);
+    }
+}
+
+// Function to handle active user avatars, worlds or props failing to load
+export function handleUserContentFailed(contentType) {
+    log(`[On] Active User Content Failed for ${contentType}`);
+
+    // Hide loading state and show wrapper
+    const loadingElement = document.querySelector(`.${contentType}-loading`);
+    const wrapperElement = document.querySelector(`.${contentType}-wrapper`);
+    if (loadingElement) {
+        loadingElement.classList.add('hidden');
+    }
+    if (wrapperElement) {
+        wrapperElement.style.display = '';
+    }
+
+    // Remove loading attribute
+    const displayElement = document.querySelector(`#display-${contentType}`);
+    if (displayElement) {
+        displayElement.removeAttribute(`loading-${contentType}`);
     }
 }
 

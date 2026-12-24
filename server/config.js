@@ -76,8 +76,14 @@ exports.Load = async () => {
         CustomNotificationCorner: 'bottom-right',
         NotificationSoundsEnabled: true,
         SuppressPostLoginNotifications: true,
+        VerifyRelationships: false,
         NotificationVolume: 1.0,
         XSOverlayNotificationsEnabled: true,
+        ContentSort: {
+            avatars: { order: 'Name', ascending: true },
+            props: { order: 'Name', ascending: true },
+            worlds: { order: 'LastUpdated', ascending: true },
+        },
     };
     config = await GetOrCreateJsonFile(ConfigsPath, ConfigFileName, defaultObjectConfig);
     // Migrate old config key if present
@@ -264,8 +270,6 @@ exports.ClearCredentials = async (username) => {
 
 exports.UpdateConfig = async (newConfigSettings) => {
 
-    log.info('[UpdateConfig] Attempting to update the config', newConfigSettings);
-
     if (Object.prototype.hasOwnProperty.call(newConfigSettings, 'CacheMaxSizeInMegabytes')) {
         const cacheSize = newConfigSettings.CacheMaxSizeInMegabytes;
 
@@ -440,6 +444,11 @@ exports.UpdateConfig = async (newConfigSettings) => {
         config.NotificationSoundsEnabled = enabled;
     }
 
+    if (Object.hasOwn(newConfigSettings, 'VerifyRelationships')) {
+        if (typeof newConfigSettings.VerifyRelationships !== 'boolean') throw new Error('Expected a boolean for VerifyRelationships');
+        config.VerifyRelationships = newConfigSettings.VerifyRelationships;
+    }
+
     if (Object.prototype.hasOwnProperty.call(newConfigSettings, 'SuppressPostLoginNotifications')) {
         const enabled = newConfigSettings.SuppressPostLoginNotifications;
 
@@ -470,6 +479,24 @@ exports.UpdateConfig = async (newConfigSettings) => {
         config.XSOverlayNotificationsEnabled = enabled;
     }
 
+    if (Object.prototype.hasOwnProperty.call(newConfigSettings, 'ContentSort')) {
+        const validOrders = ['Name', 'LastUpdated', 'Age'];
+
+        for (const [contentType, sort] of Object.entries(newConfigSettings.ContentSort)) {
+            if (!Object.prototype.hasOwnProperty.call(config.ContentSort, contentType)) {
+                throw new Error('[UpdateConfig] ContentSort should only have: avatars, props, worlds.');
+            }
+            if (!validOrders.includes(sort.order)) {
+                throw new Error('[UpdateConfig] ContentSort order should be one of: Name, LastUpdated, Age.');
+            }
+            if (typeof sort.ascending !== 'boolean') {
+                throw new Error('[UpdateConfig] ContentSort ascending should be a boolean value.');
+            }
+        }
+
+        config.ContentSort = { ...config.ContentSort, ...newConfigSettings.ContentSort };
+    }
+
     await UpdateJsonFile(FileType.CONFIG);
 
     return exports.GetConfig();
@@ -494,8 +521,10 @@ exports.GetConfig = () => ({
     CustomNotificationCorner: config.CustomNotificationCorner,
     NotificationSoundsEnabled: config.NotificationSoundsEnabled,
     SuppressPostLoginNotifications: config.SuppressPostLoginNotifications,
+    VerifyRelationships: config.VerifyRelationships === true,
     NotificationVolume: config.NotificationVolume,
     XSOverlayNotificationsEnabled: config.XSOverlayNotificationsEnabled,
+    ContentSort: config.ContentSort,
 });
 
 
@@ -522,19 +551,8 @@ exports.SetFriendNotificationForUser = async (userId, enabled) => {
     await UpdateJsonFile(FileType.CONFIG);
 };
 
-exports.IsFriendNotificationEnabled = (userId) => {
-    const globalEnabled = config.ShowFriendNotifications;
-    const userEnabled = config.FriendNotificationsList[userId] === true;
-    const result = globalEnabled && userEnabled;
-    
-    log.info(`[IsFriendNotificationEnabled] Checking for userId: ${userId}`);
-    log.info(`[IsFriendNotificationEnabled] Global notifications enabled: ${globalEnabled}`);
-    log.info(`[IsFriendNotificationEnabled] User in notification list: ${userEnabled}`);
-    log.info(`[IsFriendNotificationEnabled] Result: ${result}`);
-    log.info(`[IsFriendNotificationEnabled] Full notification list: ${JSON.stringify(config.FriendNotificationsList)}`);
-    
-    return result;
-};
+exports.IsFriendNotificationEnabled = userId =>
+    config.ShowFriendNotifications && config.FriendNotificationsList?.[userId] === true;
 
 exports.GetInviteNotificationsEnabled = () => config.ShowInviteNotifications;
 

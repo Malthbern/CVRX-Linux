@@ -1,4 +1,5 @@
 const { ipcMain, dialog, shell } = require('electron');
+const Relationships = require('./relationships');
 const cache = require('./cache.js');
 const CVRHttp = require('./api_cvr_http');
 const CVRWebsocket = require('./api_cvr_ws');
@@ -30,16 +31,27 @@ const PublicContentType = Object.freeze({
     PROPS: 'props',
 });
 
-// const AvatarCategories = Object.freeze({
-//     Public: 'avtrpublic',
-//     Shared: 'avtrshared',
-//     Mine: 'avtrmine',
-// });
+const ContentLists = Object.freeze({
+    [PublicContentType.AVATARS]: {
+        apiName: 'avatars',
+        systemCategories: { avtrmine: 'my', avtrshared: 'shared' },
+        userCategoryPrefix: 'avatars_',
+    },
+    [PublicContentType.PROPS]: {
+        apiName: 'spawnables',
+        systemCategories: { propmine: 'my', propshared: 'shared' },
+        userCategoryPrefix: 'props_',
+    },
+    [PublicContentType.WORLDS]: {
+        apiName: 'worlds',
+        systemCategories: { wrldmine: 'my' },
+        userCategoryPrefix: 'worlds_',
+    },
+});
 
-// const PropCategories = Object.freeze({
-//     Mine: 'propmine',
-//     Shared: 'propshared',
-// });
+// The v2 list endpoints are paginated, so we request multiple pages at once up until we've requested all pages.
+// This is because the filtering for a category is done locally (same behavior as CCK4 browser tab).
+const MaxConcurrentListRequests = 6;
 
 const WorldCategories = Object.freeze({
     ActiveInstances: 'wrldactive',
@@ -151,13 +163,25 @@ class Core {
         }
     }
 
+    get friends() {
+        return this.relationships.friends;
+    }
+
     #ResetCachingObjects() {
+        this.relationships?.stop();
+        this.relationships = new Relationships(CVRHttp, LoadUserImages, (ids, listChanged) => {
+            if (listChanged) this.publishFriends(true);
+            if (ids.length) {
+                this.SendToRenderer('relationships-changed', ids.map(id => ({ id, ...this.relationships.flags(id) })));
+                this.publishInstances();
+            }
+        });
 
         this.ourUserId = '';
         this.ourUser = {};
 
-        this.friends = {};
         this.categories = {};
+        this.latestContentRequest = {};
 
         this.friendRequests = {};
 
@@ -175,7 +199,6 @@ class Core {
 
         this.nextInstancesRefreshAvailableExecuteTime = 0;
 
-        this.blockedUserIds = [];
 
         // Per-type tracking. Map<id, timestamp> — the timestamp is informational
         // only now; entries live as long as the matching invite/request is in
@@ -244,7 +267,6 @@ class Core {
         // Setup on events for IPC
         ipcMain.on('refresh-user-stats', (_event) => this.RefreshFriendRequests());
         ipcMain.on('refresh-friend-requests', (_event) => this.RefreshFriendRequests());
-        // ipcMain.on('refresh-worlds-category', (_event, worldCategoryId) => this.UpdateWorldsByCategory(worldCategoryId));
         ipcMain.handle('refresh-instances', async (_event, fromButton) => await this.RefreshInstancesManual(fromButton));
 
         // Active user
@@ -275,12 +297,24 @@ class Core {
         ipcMain.handle('get-world-portal-by-id', async (_event, worldId) => await CVRHttp.GetWorldPortalById(worldId));
         ipcMain.handle('get-worlds-by-category', async (_event, categoryId, page, sort, direction) => await this.GetWorldsByCategory(categoryId, page, sort, direction));
         ipcMain.handle('set-world-as-home', async (_event, worldId) => await CVRHttp.SetWorldAsHome(worldId));
-        ipcMain.handle('get-instance-by-id', async (_event, instanceId) => await this.GetInstanceById(instanceId));
+        ipcMain.handle('get-instance-by-id', async (_event, instanceId) => {
+            const session = this.relationships;
+            const instance = await this.GetInstanceById(instanceId);
+            if (session.stopped) throw new Error('Session ended');
+            return session.instance(instance);
+        });
+        ipcMain.on('verify-relationships', (_event, profile, visible) => {
+            const enabled = () => this.ourUserId && Config.GetConfig().VerifyRelationships &&
+                !this.mainWindow.isDestroyed() && this.mainWindow.isVisible() && !this.mainWindow.isMinimized();
+            if (Array.isArray(visible)) this.relationships.verify(profile, visible, enabled)
+                .catch(error => log.warn('[Relationships] Background check failed', error.message));
+        });
         ipcMain.handle('get-instance-portal-by-id', async (_event, instanceId) => await CVRHttp.GetInstancePortalById(instanceId));
         ipcMain.handle('join-instance', async (_event, instanceId) => await CVRHttp.JoinInstance(instanceId));
         ipcMain.handle('get-avatar-by-id', async (_event, avatarId) => await this.GetAvatarById(avatarId));
         ipcMain.handle('get-prop-by-id', async (_event, propId) => await this.GetPropById(propId));
-        ipcMain.handle('get-props', async (_event) => await CVRHttp.GetProps());
+        ipcMain.handle('get-avatars-by-category', async (_event, categoryId) => await this.GetContentBySystemCategory(PublicContentType.AVATARS, categoryId));
+        ipcMain.handle('get-props-by-category', async (_event, categoryId) => await this.GetContentBySystemCategory(PublicContentType.PROPS, categoryId));
         ipcMain.handle('search', async (_event, term) => await this.Search(term));
 
         // Avatar
@@ -302,18 +336,16 @@ class Core {
         ipcMain.handle('remove-prop-share', async (_event, propId, userId) => await this.RemoveContentShares(PublicContentType.PROPS, propId, userId));
 
         // Friendship
-        ipcMain.handle('friend-request-send', (_event, userId) => CVRWebsocket.SendFriendRequest(userId));
-        ipcMain.handle('friend-request-accept', async (_event, userId) => {
-            try { await CVRWebsocket.AcceptFriendRequest(userId); } catch (err) { log.error('[#SetupHandlers] [friend-request-accept] [AcceptFriendRequest]', err); }
-            this.RefreshFriendRequests().then().catch((err) => log.error('[#SetupHandlers] [friend-request-accept] [RefreshFriendRequests]', err));
-        });
-        ipcMain.handle('friend-request-decline', async (_event, userId) => {
-            await CVRWebsocket.DeclineFriendRequest(userId);
+        const act = (id, flags, send) => this.relationships.act(id, flags, send,
+            this.friendRequests[id], () => this.FriendListUpdate());
+        ipcMain.handle('friend-request-send', (_event, id) => act(id,
+            this.friendRequests[id] ? { isFriend: true } : { requestSent: true }, CVRWebsocket.SendFriendRequest));
+        ipcMain.handle('friend-request-accept', (_event, id) => act(id, { isFriend: true }, CVRWebsocket.AcceptFriendRequest));
+        ipcMain.handle('friend-request-decline', async (_event, id) => {
+            await CVRWebsocket.DeclineFriendRequest(id);
             await this.RefreshFriendRequests();
         });
-        ipcMain.handle('unfriend', async (_event, userId) => {
-            try { await CVRWebsocket.Unfriend(userId); } catch (err) { log.error('[#SetupHandlers] [unfriend] [CVRWebsocket.Unfriend]', err); }
-        });
+        ipcMain.handle('unfriend', (_event, id) => act(id, { isFriend: false }, CVRWebsocket.Unfriend));
 
         // Credentials Management
         ipcMain.handle('login-authenticate', async (_event, credentialUser, credentialSecret, isAccessKey, saveCredentials) => {
@@ -331,8 +363,8 @@ class Core {
         ipcMain.on('reconnect-web-socket',  (_event) => CVRWebsocket.Reconnect(true));
 
         // Moderation
-        ipcMain.handle('block-user', (_event, userId) => CVRWebsocket.BlockUser(userId));
-        ipcMain.handle('unblock-user', (_event, userId) => CVRWebsocket.UnblockUser(userId));
+        ipcMain.handle('block-user', (_event, id) => act(id, { isBlocked: true }, CVRWebsocket.BlockUser));
+        ipcMain.handle('unblock-user', (_event, id) => act(id, { isBlocked: false }, CVRWebsocket.UnblockUser));
 
         // Config
         ipcMain.handle('config-get', () => Config.GetConfig());
@@ -451,12 +483,17 @@ class Core {
         //#region Websocket Event Handlers
 
         // Socket Events
-        CVRWebsocket.EventEmitter.on(CVRWebsocket.SocketEvents.CONNECTED, () => this.recentActivityInitialFriends = true);
+        CVRWebsocket.EventEmitter.on(CVRWebsocket.SocketEvents.CONNECTED, () => {
+            this.recentActivityInitialFriends = true;
+            if (this.relationships.connected) this.FriendListUpdate();
+            this.relationships.connected = true;
+        });
         CVRWebsocket.EventEmitter.on(CVRWebsocket.SocketEvents.DEAD, () => this.SendToRenderer('socket-died'));
         CVRWebsocket.EventEmitter.on(CVRWebsocket.SocketEvents.RECONNECTION_FAILED, (msg) => this.SendToRenderer('notification', msg, ToastTypes.BAD));
 
         // Setup Handlers for the websocket
-        CVRWebsocket.EventEmitter.on(CVRWebsocket.ResponseType.ONLINE_FRIENDS, (friendsInfo) => this.FriendsUpdate(false, friendsInfo));
+        CVRWebsocket.EventEmitter.on(CVRWebsocket.ResponseType.ONLINE_FRIENDS, friends => this.PresenceUpdate(friends)
+            .catch(error => log.error('[PresenceUpdate]', error)));
         CVRWebsocket.EventEmitter.on(CVRWebsocket.ResponseType.FRIEND_LIST_UPDATED, () => this.FriendListUpdate());
         CVRWebsocket.EventEmitter.on(CVRWebsocket.ResponseType.INVITES, (invites) => this.InvitesUpdate(invites));
         CVRWebsocket.EventEmitter.on(CVRWebsocket.ResponseType.REQUEST_INVITES, (requestInvites) => this.RequestInvitesUpdate(requestInvites));
@@ -611,6 +648,7 @@ class Core {
 
         // Disable the websocket reconnection
         if (recurringIntervalId) clearInterval(recurringIntervalId);
+        this.relationships.stop();
         await CVRWebsocket.DisconnectWebsocket(true, reason);
         await Config.ClearActiveCredentials();
         cache.Initialize(this.mainWindow);
@@ -638,8 +676,11 @@ class Core {
             // Reset and stop image processing queue
             cache.ResetProcessQueue();
 
+            if (this.relationships.self) this.#ResetCachingObjects();
             this.ourUserId = authentication.userId;
-            this.blockedUserIds = authentication.blockedUsers;
+            const session = this.relationships;
+            session.self = this.ourUserId;
+            session.blocked = new Set(authentication.blockedUsers || []);
 
             // Call more events to update the initial state
             await Promise.allSettled([
@@ -647,7 +688,7 @@ class Core {
                 // this.GetOurUserAvatars(),
                 // this.GetOurUserProps(),
                 // this.GetOurUserWorlds(),
-                this.FriendsUpdate(true),
+                session.refresh(),
                 this.UpdateUserStats(),
                 this.RefreshFriendRequests(),
                 this.ActiveInstancesUpdate(true),
@@ -664,6 +705,10 @@ class Core {
 
             // Tell the renderer to go to the home page
             this.SendToRenderer('page-home');
+
+            session.interval = setInterval(() => {
+                session.refresh().catch(error => log.warn('[Relationships] Refresh failed', error.message));
+            }, 10 * 60 * 1000);
 
             // Schedule recurring API Requests every 5 minutes
             if (recurringIntervalId) clearInterval(recurringIntervalId);
@@ -727,101 +772,95 @@ class Core {
     }
 
     async GetOurUserAvatars() {
-        const ourAvatars = await CVRHttp.GetMyAvatars();
-        // const ourAvatars = (await CVRHttp.GetMyAvatars()).filter(av => av.categories.includes(AvatarCategories.Mine));
-        // ourAvatars = [{
-        //     description: '',
-        //     authorGuid: '3a1661f1-3eeb-426e-92ec-1b2f08e609b5',
-        //     categories: [ 'avtrmine' ],
-        //     id: 'b81d5892-5119-4f44-b473-7bf4ffda0458',
-        //     name: 'Captain fas',
-        //     imageUrl: 'https://files.abidata.io/user_content/avatars/3a1661f1-3eeb-426e-92ec-1b2f08e609b5.png'
-        // }]
-        for (const ourAvatar of ourAvatars) {
-            if (ourAvatar?.imageUrl) {
-                await LoadImage(ourAvatar.imageUrl, ourAvatar);
-            }
-        }
-        this.SendToRenderer('active-user-avatars-load', ourAvatars);
+        await this.UpdateOurUserContent(PublicContentType.AVATARS, 'active-user-avatars-load');
     }
 
     async GetOurUserProps() {
-        const ourProps = await CVRHttp.GetProps();
-        //const ourProps = (await CVRHttp.GetProps()).filter(av => av.categories.includes(PropCategories.Mine));
-        // ourProps = [{
-        //     description: '',
-        //     authorGuid: '4a1661f1-2eeb-426e-92ec-1b2f08e609b3',
-        //     categories: [ 'propmine' ],
-        //     id: 'dcd50623-9cc8-4c97-9286-25186db03dd9',
-        //     name: 'Cube Seat',
-        //     imageUrl: 'https://files.abidata.io/user_content/spawnables/dcd50623-9cc8-4c97-9286-25186db03dd9/dcd50623-9cc8-4c97-9286-25186db03dd9.png'
-        // }]
-        for (const ourProp of ourProps) {
-            if (ourProp?.imageUrl) {
-                await LoadImage(ourProp.imageUrl, ourProp);
-            }
-        }
-        this.SendToRenderer('active-user-props-load', ourProps);
+        await this.UpdateOurUserContent(PublicContentType.PROPS, 'active-user-props-load');
     }
 
     async GetOurUserWorlds() {
         // Load worlds from all relevant user categories (similar to how avatars and props work)
-        let allWorlds = [];
-        const allWorldsMap = {};
+        await this.UpdateOurUserContent(PublicContentType.WORLDS, 'active-user-worlds-load');
+    }
 
+    async UpdateOurUserContent(contentType, channel) {
+        const request = this.latestContentRequest[contentType] = Symbol(contentType);
         try {
+            await this.UpdateCategories();
 
-            // Get all relevant world categories (Mine + user-created categories)
-            const relevantCategories = [WorldCategories.Mine];
+            const { apiName, systemCategories, userCategoryPrefix } = ContentLists[contentType];
+            // Get all relevant categories (Mine + Shared + user-created categories)
+            const categories = [
+                ...Object.entries(systemCategories).map(([id, apiId]) => ({ id, apiId, isSystem: true })),
+                // Add user-created categories (those starting with 'avatars_', 'props_' or 'worlds_')
+                ...this.categories[apiName]
+                    .filter(category => category.id.startsWith(userCategoryPrefix))
+                    .map(({ id }) => ({ id, apiId: id, isSystem: false })),
+            ];
 
-            if (this.categories && this.categories.worlds) {
-                // Add user-created world categories (those starting with 'worlds_')
-                const userCategories = this.categories.worlds
-                    .filter(category => category.id.startsWith('worlds_'))
-                    .map(category => category.id);
-                relevantCategories.push(...userCategories);
-            }
+            const content = await this.GetContentByCategories(contentType, categories, Config.GetConfig().ContentSort[contentType]);
+            if (this.latestContentRequest[contentType] !== request) return;
 
-            log.info(`[GetOurUserWorlds] Loading worlds from categories: ${relevantCategories.join(', ')}`);
+            log.debug(`[UpdateOurUserContent] Loaded ${content.length} ${contentType} from ${categories.length} categories`);
+            this.SendToRenderer(channel, content);
+        }
+        catch (error) {
+            if (this.latestContentRequest[contentType] !== request) return;
+            log.error(`[UpdateOurUserContent] Failed to load ${contentType}`, error);
+            this.SendToRenderer('active-user-content-failed', contentType);
+            this.SendToRenderer('notification', `Failed to load your ${contentType}, try refreshing.`, ToastTypes.BAD);
+        }
+    }
 
-            // Load worlds from each relevant category
-            for (const categoryId of relevantCategories) {
-                try {
-                    const categoryWorlds = await this.UpdateWorldsByCategory(categoryId);
+    async GetContentBySystemCategory(contentType, categoryId) {
+        return await this.GetContentByCategories(contentType, [{ id: categoryId, apiId: categoryId, isSystem: true }], { order: 'Default', ascending: false });
+    }
 
-                    // Add worlds to the combined list, avoiding duplicates and adding category info
-                    for (const world of categoryWorlds) {
-                        if (!allWorldsMap[world.id]) {
-                            allWorldsMap[world.id] = { ...world, categories: [] };
-                        }
-                        // Add this category to the world's categories array
-                        if (!allWorldsMap[world.id].categories.includes(categoryId)) {
-                            allWorldsMap[world.id].categories.push(categoryId);
-                        }
-                    }
-                } catch (error) {
-                    log.error(`[GetOurUserWorlds] Failed to load worlds from category ${categoryId}:`, error);
-                }
-            }
+    // Filtering out content without a name or platforms, same as CCK, because API returns broken/incomplete uploads.
+    async GetContentByCategories(contentType, categories, { order, ascending }) {
+        const { apiName } = ContentLists[contentType];
+        const sortByName = order === 'Name';
+        const apiOrder = sortByName ? 'Age' : order;
+        const fetchPage = async ({ category, page }) => {
+            const getCategory = category.isSystem ? CVRHttp.GetContentBySystemCategory : CVRHttp.GetContentByUserCategory;
+            return { category, ...await getCategory(apiName, category.apiId, page, apiOrder, ascending) };
+        };
 
-            // Convert to array
-            allWorlds = Object.values(allWorldsMap);
-            log.info(`[GetOurUserWorlds] Loaded ${allWorlds.length} total unique worlds from ${relevantCategories.length} categories`);
+        // Load content from each relevant category
+        const firstPages = await Utils.MapWithLimit(categories.map(category => ({ category, page: 0 })), MaxConcurrentListRequests, fetchPage);
+        // Use the total pages, so we can load the rest if more pages are available
+        const remainingRequests = firstPages.flatMap(({ category, totalPages }) =>
+            Array.from({ length: Math.max(totalPages - 1, 0) }, (_, index) => ({ category, page: index + 1 })));
+        const remainingPages = await Utils.MapWithLimit(remainingRequests, MaxConcurrentListRequests, fetchPage);
 
-        } catch (error) {
-            log.error('[GetOurUserWorlds] Failed to load all user worlds, falling back to Mine category only:', error);
-            // Fallback to just Mine category if the above fails
-            allWorlds = await this.UpdateWorldsByCategory(WorldCategories.Mine);
-            // Ensure categories array exists for fallback
-            allWorlds = allWorlds.map(world => ({ ...world, categories: [WorldCategories.Mine] }));
+        const categoryEntries = [...firstPages, ...remainingPages]
+            .sort((a, b) => categories.indexOf(a.category) - categories.indexOf(b.category))
+            .flatMap(({ category, entries }) => entries
+                .filter(entry => entry.name && entry.platforms.length > 0)
+                .map(entry => ({ category, entry })));
+        if (sortByName) categoryEntries.sort((a, b) => a.entry.name.localeCompare(b.entry.name) * (ascending ? 1 : -1));
+
+        // Add content to the combined list, avoiding duplicates and adding category info
+        const content = new Map();
+        categoryEntries.forEach(({ category, entry }, position) => {
+            if (!content.has(entry.id)) content.set(entry.id, { ...entry, imageUrl: entry.image, categories: [], categoryPositions: {} });
+            const { categories: entryCategories, categoryPositions } = content.get(entry.id);
+            // Add this category to the categories array of the entry
+            if (entryCategories.includes(category.id)) return;
+            entryCategories.push(category.id);
+            categoryPositions[category.id] = position;
+        });
+
+        for (const entry of content.values()) {
+            await LoadImage(entry.imageUrl, entry);
         }
 
-        this.SendToRenderer('active-user-worlds-load', allWorlds);
+        // Convert to array
+        return [...content.values()];
     }
 
     async UpdateRecentActivity(updateType, updateInfo) {
-        log.info(`[UpdateRecentActivity] Called with type: ${updateType}, updateInfo count: ${Array.isArray(updateInfo) ? updateInfo.length : 1}`);
-        
         switch (updateType) {
             case ActivityUpdatesType.Friends: {
 
@@ -902,91 +941,6 @@ class Core {
 
                     // Ignore updates if they are the same as the previous state
                     if (IsObjectEqualExcept(current, previous, [])) continue;
-
-                    // Log friend update for debugging
-                    log.info(`[FriendNotification] Processing friend update for ID: ${friendUpdate.id}`);
-                    log.info(`[FriendNotification] Friend name: ${current.name || 'Unknown'}`);
-                    log.info(`[FriendNotification] Is initial update: ${isInitial}`);
-                    
-                    // Check if we have notification settings for this user
-                    const notificationEnabled = Config.IsFriendNotificationEnabled(friendUpdate.id);
-                    log.info(`[FriendNotification] Notification enabled for ${friendUpdate.id}: ${notificationEnabled}`);
-                    
-                    // Log previous and current states
-                    if (previous) {
-                        log.info(`[FriendNotification] Previous state - isOnline: ${previous.isOnline}, isConnected: ${previous.isConnected}, hasInstance: ${!!previous.instance}`);
-                    } else {
-                        log.info(`[FriendNotification] No previous state (first time seeing this friend)`);
-                    }
-                    log.info(`[FriendNotification] Current state - isOnline: ${current.isOnline}, isConnected: ${current.isConnected}, hasInstance: ${!!current.instance}`);
-                    
-                    // Check for friend coming online and send notification if enabled
-                    if (!isInitial && notificationEnabled) {
-                        // Friend states explained:
-                        // - Offline: isOnline = false (user is not connected to CVR servers)
-                        // - Offline Instance: isOnline = true, isConnected = false (connected to CVR but in an offline instance)
-                        // - Private Instance: isOnline = true, isConnected = true, instance = null
-                        // - Public/Friends Instance: isOnline = true, isConnected = true, instance = {...}
-                        
-                        let shouldNotify = false;
-                        let notificationReason = '';
-                        
-                        if (previous) {
-                            // We have a previous state - check for offline to online transition
-                            const wasTrulyOffline = !previous.isOnline;
-                            const isNowInAnyOnlineState = current.isOnline;
-                            
-                            log.info(`[FriendNotification] Was truly offline: ${wasTrulyOffline}, Is now in any online state: ${isNowInAnyOnlineState}`);
-                            
-                            if (wasTrulyOffline && isNowInAnyOnlineState) {
-                                shouldNotify = true;
-                                notificationReason = 'Friend came online from offline state';
-                            }
-                        } else {
-                            // No previous state - if friend is currently online, assume they just came online
-                            // This handles the case where we're seeing this friend for the first time
-                            if (current.isOnline) {
-                                shouldNotify = true;
-                                notificationReason = 'Friend is online (first time tracking)';
-                                log.info(`[FriendNotification] No previous state but friend is online - assuming they just came online`);
-                            }
-                        }
-                        
-                        if (shouldNotify) {
-                            log.info(`[FriendNotification] ${notificationReason} - SENDING NOTIFICATION`);
-                            
-                            // Friend came online, send system notification
-                            const { Notification } = require('electron');
-                            const friendName = current.name || 'Friend';
-                            
-                            // Determine what kind of instance they joined
-                            let instanceType = 'online';
-                            if (!current.isConnected) {
-                                instanceType = 'an Offline Instance';
-                            } else if (!current.instance) {
-                                instanceType = 'a Private Instance';
-                            } else if (current.instance.name) {
-                                instanceType = current.instance.name;
-                            }
-                            
-                            log.info(`[FriendNotification] Instance type determined: ${instanceType}`);
-                            
-                            // Use custom notification system instead of native notifications
-                            log.info(`[FriendNotification] ${friendName} notification will be sent via NotificationHelper`);
-                        } else {
-                            if (previous) {
-                                log.info(`[FriendNotification] No notification sent - Friend was already online or didn't come online`);
-                            } else {
-                                log.info(`[FriendNotification] No notification sent - Friend is offline (first time tracking)`);
-                            }
-                        }
-                    } else {
-                        if (isInitial) {
-                            log.info(`[FriendNotification] No notification sent - Initial update`);
-                        } else if (!notificationEnabled) {
-                            log.info(`[FriendNotification] No notification sent - Notifications not enabled for this friend`);
-                        }
-                    }
 
                     if (isOfflineInstanceState(current) && !isOfflineInstanceState(previous)) {
                         // Entering an offline instance — defer surfacing this. If a follow-up
@@ -1075,30 +1029,26 @@ class Core {
         this.SendToRenderer('recent-activity-update', this.recentActivity);
     }
 
-    async FriendsUpdate(isRefresh, friendsInfo) {
-        // [{
-        // "id":"2ff016ef-1d3b-4aff-defb-c167ed99b416",
-        // "isOnline":true,
-        // "isConnected":true,
-        // "instance": {
-        //      "id":"i+51985e5559117d5f-951509-ff0a95-1a3dc443",
-        //      "name":"The Purple Fox (#417388)",
-        //      "privacy":1
-        // }
-        // }]'
+    publishFriends(isRefresh) {
+        // Send the effective preference with each card instead of making a
+        // separate round trip to the main process for each rendered friend.
+        const friends = Object.values(this.friends).map(friend => ({
+            ...friend,
+            notificationEnabled: Config.IsFriendNotificationEnabled(friend.id),
+        }));
+        this.SendToRenderer('friends-refresh', friends, isRefresh);
+    }
 
-        log.info(`[FriendsUpdate] Called with isRefresh: ${isRefresh}, friendsInfo count: ${friendsInfo ? friendsInfo.length : 0}`);
-        if (!isRefresh && friendsInfo) {
-            log.info(`[FriendsUpdate] Websocket update received for friends: ${friendsInfo.map(f => f.id).join(', ')}`);
+    async PresenceUpdate(friendsInfo) {
+        const session = this.relationships;
+        if (!session.self || !Array.isArray(friendsInfo)) return;
+        // A presence delta can arrive just before the membership notification.
+        // Keep the delta and apply it after the shared refresh.
+        if (friendsInfo.some(f => f?.id && f.id !== this.ourUserId && !this.friends[f.id])) {
+            await this.FriendListUpdate();
+            if (session.stopped) return;
         }
-
-        // If it's a refresh actually get the friends info
-        if (isRefresh) {
-            friendsInfo = await CVRHttp.GetMyFriends();
-        }
-
-        const newFriendsObject = isRefresh ? {} : this.friends;
-
+        friendsInfo = friendsInfo.filter(f => f?.id && (f.id === this.ourUserId || this.friends[f.id]));
         for (let friendInfo of friendsInfo) {
             if (!friendInfo || !friendInfo.id) continue;
 
@@ -1113,16 +1063,9 @@ class Core {
 
             // Handle if it's not our user
             else {
-                if (!isRefresh && !this.friends[friendInfo.id]) {
-                    // We got a friend update from someone that's not on our cache. Let's refresh the friends list!
-                    log.info(`[FriendsUpdate] Friend ID ${friendInfo.id} not found in cache! Triggering full refresh.`);
-                    log.info(`[FriendsUpdate] Current friends in cache: ${Object.keys(this.friends).join(', ')}`);
-                    await this.FriendsUpdate(true);
-                    return;
-                }
-
                 // Grab the previous friend info so we don't lose previous socket updates
-                const friendInstance = this.friends[friendInfo.id] ??= {};
+                const friendInstance = this.friends[friendInfo.id];
+                if (!friendInstance) continue;
                 
                 // Check for friend online status change for notifications
                 const wasOnline = friendInstance.isOnline;
@@ -1135,53 +1078,53 @@ class Core {
                 await LoadUserImages(friendInstance);
 
                 // Send friend online notification if friend just came online and notifications are enabled
-                if (!isRefresh && // Don't send notifications during refresh/initial load
+                if (!this.recentActivityInitialFriends &&
                     !wasOnline && isNowOnline && // Friend went from offline to online
                     Config.IsFriendNotificationEnabled(friendInstance.id) && // Notifications enabled for this friend
                     !NotificationManager.shouldSuppressPostLoginNotifications()) { // Not suppressing post-login notifications
                     
                     try {
                         await NotificationHelper.showFriendOnlineNotification(friendInstance);
-                        log.info(`[FriendOnlineNotification] Sent notification for ${friendInstance.name || 'Unknown'} coming online`);
                     } catch (error) {
                         log.error('[FriendOnlineNotification] Failed to send notification:', error);
                     }
                 }
 
-                // Add the friend info to our cache
-                newFriendsObject[friendInstance.id] = friendInstance;
             }
+            if (session.stopped) return;
         }
 
-        // Overwrite our cache if it's a refresh
-        if (isRefresh) this.friends = newFriendsObject;
-
-        // Send the friend results to the main window
-        this.SendToRenderer('friends-refresh', Object.values(this.friends), isRefresh);
-
-        // Handle the activity update
-        if (!isRefresh) {
-            try {
-                await this.UpdateRecentActivity(ActivityUpdatesType.Friends, friendsInfo);
-            }
-            catch (err) {
-                log.error('[FriendsUpdate]', err);
-            }
+        this.publishFriends(false);
+        try {
+            await this.UpdateRecentActivity(ActivityUpdatesType.Friends, friendsInfo.filter(f => f.id === this.ourUserId || this.friends[f.id]));
+        } catch (error) {
+            log.error('[PresenceUpdate]', error);
         }
-
-        // Handle active instances update (to update our friend's info). So don't trigger a full refresh!
-        await this.ActiveInstancesUpdate(false);
+        if (!session.stopped) await this.ActiveInstancesUpdate(false);
     }
 
-    async FriendListUpdate(){
-
-        try {
-            await this.FriendsUpdate(true);
-            await this.RefreshFriendRequests();
-        }
-        catch (e) {
-            log.error('[FriendListUpdate]', e);
-        }
+    FriendListUpdate() {
+        const session = this.relationships;
+        if (session.scheduled) return session.scheduled;
+        session.scheduled = new Promise(resolve => {
+            session.cancelRefresh = resolve;
+            session.debounce = setTimeout(async () => {
+                // A request started before this event cannot confirm a new action.
+                await Promise.allSettled([session.refreshing, session.requests]);
+                session.scheduled = null;
+                session.cancelRefresh = null;
+                if (session.stopped) return resolve(false);
+                this.RefreshFriendRequests().catch(error => log.warn('[Friend requests]', error.message));
+                try {
+                    await session.refresh();
+                    resolve(true);
+                } catch (error) {
+                    log.error('[FriendListUpdate]', error.message);
+                    resolve(false);
+                }
+            }, 500);
+        });
+        return session.scheduled;
     }
 
     async InvitesUpdate(invites) {
@@ -1231,7 +1174,6 @@ class Core {
                     await NotificationHelper.showInviteNotification(invite);
                     // Mark this invite as notified
                     this.notifiedInvites.set(invite.id, Date.now());
-                    log.info(`[InviteNotification] Sent notification for invite from ${invite.user?.name || 'Someone'}`);
                 } catch (error) {
                     log.error('[InviteNotification] Failed to send notification:', error);
                 }
@@ -1289,7 +1231,6 @@ class Core {
                     await NotificationHelper.showInviteRequestNotification(requestInvite);
                     // Mark this invite request as notified
                     this.notifiedInviteRequests.set(requestInvite.id, Date.now());
-                    log.info(`[InviteRequestNotification] Sent notification for invite request from ${requestInvite.sender?.name || 'Someone'}`);
                 } catch (error) {
                     log.error('[InviteRequestNotification] Failed to send notification:', error);
                 }
@@ -1352,37 +1293,7 @@ class Core {
 
     async GetUserById(userId) {
 
-        const user = await CVRHttp.GetUserById(userId);
-        await LoadUserImages(user);
-        return user;
-
-        // const userDetailed = {
-        //     'onlineState': false,
-        //     'isConnected': false,
-        //     'isFriend': true,
-        //     'note': '',
-        //     'isBlocked': false,
-        //     'instance': null,
-        //     'categories': [],
-        //     'rank': 'User',
-        //     'featuredBadge': {
-        //         'name': 'Closed Alpha Participant',
-        //         'image': 'https://files.abidata.io/static_web/Badges/abi-alpha.png',
-        //         'badgeLevel': 1,
-        //     },
-        //     'featuredGroup': {
-        //         'name': 'No group featured',
-        //         'image': 'https://files.abidata.io/static_web/NoHolderImage.png',
-        //     },
-        //     'avatar': {
-        //         'id': 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
-        //         'name': 'Lop',
-        //         'imageUrl': 'https://files.abidata.io/user_content/avatars/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.png',
-        //     },
-        //     'id': 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
-        //     'name': 'uSeRnAmE',
-        //     'imageUrl': 'https://files.abidata.io/user_images/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx.png',
-        // };
+        return this.relationships.profile(userId);
     }
 
     async GetUserPublicContent(userId, publicContentType) {
@@ -1422,40 +1333,6 @@ class Core {
         const userStats = await CVRHttp.GetUserStats();
         // usersOnline: { overall: 47, public: 14, notConnected: 9, other: 24 }
         this.SendToRenderer('user-stats', userStats);
-    }
-
-    async UpdateWorldsByCategory(categoryId) {
-
-        const sort = 'Default';
-        const direction = 'Ascending';
-
-        const worldEntries = [];
-
-        let activeWorldsTotalPages = 1;
-        for (let page = 0; page < activeWorldsTotalPages; page++) {
-            const reqResult = await CVRHttp.GetWorldsByCategory(categoryId, page, sort, direction);
-            // Update the total pages, so we can iterate multiple times if more pages are available
-            activeWorldsTotalPages = reqResult.totalPages;
-            worldEntries.push(...reqResult.entries);
-        }
-
-        for (const world of worldEntries) {
-            if (world?.imageUrl) {
-                await LoadImage(world.imageUrl, world);
-            }
-        }
-        this.SendToRenderer('worlds-category-requests', categoryId, worldEntries);
-
-        return worldEntries;
-
-        // const worlds = [
-        //     {
-        //         playerCount: 9,
-        //         id: '406acf24-99b1-4119-8883-4fcda4250743',
-        //         name: 'The Purple Fox',
-        //         imageUrl: 'https://files.abidata.io/user_content/worlds/406acf24-99b1-4119-8883-4fcda4250743/406acf24-99b1-4119-8883-4fcda4250743.png',
-        //     },
-        // ];
     }
 
     async ActiveInstancesRefresh() {
@@ -1514,12 +1391,20 @@ class Core {
         return true;
     }
 
+    publishInstances() {
+        const instances = this.relationships.activeInstances(Object.values(this.activeInstancesDetails), this.ourUser);
+        this.SendToRenderer('active-instances-update', instances);
+    }
+
     async ActiveInstancesUpdate(isRefresh) {
+        const session = this.relationships;
         try {
 
             // If it's a refresh actually get active instances details
             if (isRefresh) {
-                this.activeInstancesDetails = await this.ActiveInstancesRefresh();
+                const instances = await this.ActiveInstancesRefresh();
+                if (session.stopped) return;
+                this.activeInstancesDetails = instances;
             }
 
             const friendsAndUs = [this.ourUser, ...Object.values(this.friends)];
@@ -1531,7 +1416,10 @@ class Core {
                 // If the instance doesn't exist already, lets fetch it
                 if (!Object.prototype.hasOwnProperty.call(this.activeInstancesDetails, friend.instance.id)) {
                     try {
-                        this.activeInstancesDetails[friend.instance.id] = await this.GetInstanceById(friend.instance.id);
+                        const id = friend.instance.id;
+                        const instance = await this.GetInstanceById(id);
+                        if (session.stopped) return;
+                        this.activeInstancesDetails[id] = instance;
                     }
                     catch (err) {
                         log.error(`[ActiveInstancesUpdate] Failed to fetch Instance ${friend.instance.id}`, err.toString());
@@ -1539,43 +1427,7 @@ class Core {
                 }
             }
 
-            // Let's update our friends info in the members of the instances
-            const instanceIdsToRemove = [];
-            for (const activeInstanceDetails of Object.values(this.activeInstancesDetails)) {
-                const membersToDelete = [];
-
-                // Remove us and all friends from members, we're going to add them after (with extra info)
-                for (const member of activeInstanceDetails.members) {
-                    if (member.id === this.ourUserId) member.isUs = true;
-                    if (this.blockedUserIds.includes(member.id)) member.isBlocked = true;
-                    if (member.id === this.ourUserId || Object.prototype.hasOwnProperty.call(this.friends, member.id)) membersToDelete.push(member);
-                }
-                activeInstanceDetails.members = activeInstanceDetails.members.filter(item => !membersToDelete.includes(item));
-
-                // If us or a friend is in this instance, lets add them to the members! Keep the same order as this.friends
-                let insertIndex = 0;
-                for (const friend of friendsAndUs) {
-                    if (friend?.instance?.id !== activeInstanceDetails.id) continue;
-                    activeInstanceDetails.members.splice(insertIndex++, 0, ({
-                        ...friend,
-                        isUs: friend.id === this.ourUserId,
-                        isFriend: true,
-                        isBlocked: this.blockedUserIds.includes(friend.id),
-                    }));
-                }
-
-                // If there are no members delete the instance
-                if (activeInstanceDetails.members.length === 0) {
-                    instanceIdsToRemove.push(activeInstanceDetails.id);
-                }
-                // Otherwise let's make sure the count is accurate
-                else {
-                    activeInstanceDetails.currentPlayerCount = activeInstanceDetails.members.length;
-                }
-            }
-            instanceIdsToRemove.forEach(k => delete this.activeInstancesDetails[k]);
-
-            this.SendToRenderer('active-instances-update', Object.values(this.activeInstancesDetails));
+            if (!session.stopped) this.publishInstances();
         }
         catch (err) {
             log.error(`[ActiveInstancesUpdate] ${err.toString()}`);
@@ -1741,29 +1593,30 @@ class Core {
     }
 
     async RefreshFriendRequests() {
-        const friendRequests = await CVRHttp.GetMyFriendRequests();
-        await this.UpdateFriendRequests(friendRequests, true);
+        const session = this.relationships;
+        if (!session.requests) {
+            const revision = session.requestRevision;
+            session.requests = CVRHttp.GetMyFriendRequests()
+                .then(requests => !session.stopped && this.UpdateFriendRequests(requests, true, revision))
+                .finally(() => { session.requests = null; });
+        }
+        return session.requests;
     }
 
-    async UpdateFriendRequests(friendRequests, isHttpRequest) {
-
-        // Clear the current friend requests, because http request are the ground truth!
-        if (isHttpRequest) this.friendRequests = {};
-
-        for (const friendRequest of friendRequests) {
-            if (friendRequest?.imageUrl) {
-                await LoadImage(friendRequest.imageUrl, friendRequest);
-            }
-            // Save/Replace the request on cache
-            this.friendRequests[friendRequest.id] = friendRequest;
+    async UpdateFriendRequests(friendRequests, isHttpRequest, revision) {
+        const session = this.relationships;
+        const next = {};
+        for (const request of friendRequests) {
+            if (request?.imageUrl) await LoadImage(request.imageUrl, request);
+            if (session.stopped) return;
+            next[request.id] = request;
         }
-
-        // friendRequests = [{
-        //     "receiverId": "c4eee443-98a0-bab8-a583-f1d9fa10a7d7",
-        //     "id": "4a1661f1-2eeb-426e-92ec-1b2f08e609b3",
-        //     "name": "Kafeijao",
-        //     "imageUrl": "https://files.abidata.io/user_images/4a1661f1-2eeb-426e-92ec-1b2f08e609b3.png"
-        // }]
+        if (isHttpRequest && session.requestRevision !== revision) {
+            this.FriendListUpdate();
+            return;
+        }
+        if (!isHttpRequest) session.requestRevision++;
+        this.friendRequests = isHttpRequest ? next : { ...this.friendRequests, ...next };
         this.SendToRenderer('friend-requests', Object.values(this.friendRequests));
     }
 
@@ -2099,7 +1952,6 @@ class Core {
                 try {
                     await NotificationHelper.showGroupInviteNotification(invite);
                     this.notifiedGroupInvites.set(invite.groupId, Date.now());
-                    log.info(`[GroupInviteNotification] Sent notification for group invite to ${invite.groupName || 'a group'} from ${invite.invitedByName || 'someone'}`);
                 } catch (error) {
                     log.error('[GroupInviteNotification] Failed to send notification:', error);
                 }
@@ -2254,7 +2106,7 @@ class Core {
                 }
             }
 
-            log.info(`[GetWorldsByCategory] Loaded ${reqResult.entries?.length || 0} worlds from category ${categoryId}, page ${page}`);
+            log.debug(`[GetWorldsByCategory] Loaded ${reqResult.entries?.length || 0} worlds from category ${categoryId}, page ${page}`);
             return reqResult.entries || [];
         } catch (error) {
             log.error(`[GetWorldsByCategory] Failed to get worlds from category ${categoryId}:`, error);
